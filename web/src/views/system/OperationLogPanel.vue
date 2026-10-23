@@ -16,13 +16,13 @@
       </n-gi>
       <n-gi>
         <n-card size="small">
-          <div class="stat-label">业务动作(claim/release/archive/bind)</div>
+          <div class="stat-label">业务动作</div>
           <div class="stat-value" style="color: #2080f0">{{ stats.business_actions || 0 }}</div>
         </n-card>
       </n-gi>
       <n-gi>
         <n-card size="small">
-          <div class="stat-label">数据写入(CUD)</div>
+          <div class="stat-label">数据写入</div>
           <div class="stat-value" style="color: #18a058">{{ stats.write_actions || 0 }}</div>
         </n-card>
       </n-gi>
@@ -31,7 +31,7 @@
     <!-- 动作分布 TOP + 用户 TOP -->
     <n-grid :cols="2" :x-gap="16" :y-gap="12" style="margin-bottom: 16px">
       <n-gi>
-        <n-card title="动作分布(近 7 天)" size="small">
+        <n-card title="操作类型(近 7 天)" size="small">
           <div v-if="byAction.length === 0" class="text-muted">暂无数据</div>
           <div v-else>
             <div v-for="row in byAction" :key="row.action" style="margin-bottom: 8px">
@@ -70,6 +70,7 @@
         <n-date-picker v-model:value="dateRange" type="daterange" clearable style="width: 260px" @update:value="onDateChange" />
         <n-button @click="loadList">查询</n-button>
         <n-button quaternary @click="resetFilter">重置</n-button>
+        <n-button :loading="loading" @click="loadList">刷新</n-button>
       </n-space>
     </n-card>
 

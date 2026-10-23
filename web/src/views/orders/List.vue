@@ -1,46 +1,5 @@
 ﻿<template>
   <div>
-    <div class="page-header">
-      <n-space>
-        <n-button v-if="userStore.isAdmin" @click="goImport">手动导入</n-button>
-        <n-button @click="loadList" :loading="loading">刷新</n-button>
-      </n-space>
-    </div>
-
-    <!-- 顶部统计卡 -->
-    <n-grid :cols="5" :x-gap="12" :y-gap="12" style="margin-bottom: 16px">
-      <n-gi>
-        <n-card size="small">
-          <div class="stat-label">总营收</div>
-          <div class="stat-value" style="color: #18a058">¥{{ formatMoney(stats.total_revenue) }}</div>
-        </n-card>
-      </n-gi>
-      <n-gi>
-        <n-card size="small">
-          <div class="stat-label">订单数(已支付)</div>
-          <div class="stat-value">{{ stats.total_orders }}</div>
-        </n-card>
-      </n-gi>
-      <n-gi>
-        <n-card size="small">
-          <div class="stat-label">付费玩家</div>
-          <div class="stat-value">{{ stats.paid_players }}</div>
-        </n-card>
-      </n-gi>
-      <n-gi>
-        <n-card size="small">
-          <div class="stat-label">ARPU</div>
-          <div class="stat-value">¥{{ formatMoney(stats.arpu) }}</div>
-        </n-card>
-      </n-gi>
-      <n-gi>
-        <n-card size="small">
-          <div class="stat-label">待人工绑定</div>
-          <div class="stat-value" style="color: #f0a020">{{ stats.pending_orders }}</div>
-        </n-card>
-      </n-gi>
-    </n-grid>
-
     <!-- 过滤栏 -->
     <n-card size="small" style="margin-bottom: 12px">
       <n-space :wrap="false">
@@ -53,6 +12,7 @@
         <n-date-picker v-model:value="dateRange" type="daterange" clearable style="width: 260px" @update:value="onDateChange" />
         <n-button @click="loadList">查询</n-button>
         <n-button quaternary @click="resetFilter">重置</n-button>
+        <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
       </n-space>
     </n-card>
 
@@ -71,8 +31,8 @@
 <script setup lang="ts">
 import { ref, reactive, h, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NSpace, NTag, NSelect, NInput, NDatePicker, NCard, NGrid, NGi, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
-import { orderApi, gameApi, listViewApi, type Order, type OrderStats, type ListViewField } from '@/api/modules'
+import { NButton, NSpace, NTag, NSelect, NInput, NDatePicker, NCard, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
+import { orderApi, gameApi, listViewApi, type Order, type ListViewField } from '@/api/modules'
 import { useUserStore } from '@/stores/user'
 
 const message = useMessage()
@@ -80,7 +40,6 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const orders = ref<Order[]>([])
-const stats = ref<OrderStats>({ total_revenue: 0, total_orders: 0, paid_players: 0, arpu: 0, pending_orders: 0, a_team_revenue: 0, a_team_orders: 0, b_team_revenue: 0, b_team_orders: 0 })
 const loading = ref(false)
 const total = ref(0)
 
@@ -287,13 +246,6 @@ async function loadList() {
   }
 }
 
-async function loadStats() {
-  try {
-    const resp: any = await orderApi.stats()
-    stats.value = resp.data?.overview || stats.value
-  } catch {}
-}
-
 async function loadGames() {
   try {
     const resp: any = await gameApi.list()
@@ -335,20 +287,12 @@ function goImport() {
   router.push('/orders/import')
 }
 
-function formatMoney(v: number) {
-  return (v || 0).toFixed(2)
-}
-
 onMounted(async () => {
   await loadDefaultView()
   loadGames()
   loadList()
-  loadStats()
 })
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: flex-end; align-items: center; margin-bottom: 16px; }
-.stat-label { color: #999; font-size: 12px; margin-bottom: 4px; }
-.stat-value { font-size: 22px; font-weight: 700; color: #333; }
 </style>

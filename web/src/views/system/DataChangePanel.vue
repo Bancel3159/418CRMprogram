@@ -11,7 +11,7 @@
       </n-gi>
       <n-gi>
         <n-card size="small">
-          <div class="stat-label">强制编辑(P13)</div>
+          <div class="stat-label">强制编辑</div>
           <div class="stat-value" style="color: #d03050">{{ forceEditCount }}</div>
         </n-card>
       </n-gi>
@@ -30,8 +30,7 @@
     </n-grid>
 
     <n-alert type="info" :bordered="false" style="margin-bottom: 12px" size="small">
-      本页只显示<strong>数据写操作</strong>(创建/更新/删除/导入),带完整的变更前(after)快照。
-      登录登出等认证事件见「操作日志」tab。
+      本页只显示<strong>数据写操作</strong>(创建/更新/删除/导入)，带完整的变更前快照。
     </n-alert>
 
     <!-- 过滤 -->
@@ -44,6 +43,7 @@
         <n-date-picker v-model:value="dateRange" type="daterange" clearable style="width: 250px" @update:value="onDateChange" />
         <n-button @click="loadList" :loading="loading">查询</n-button>
         <n-button quaternary @click="resetFilter">重置</n-button>
+        <n-button :loading="loading" @click="loadList">刷新</n-button>
       </n-space>
     </n-card>
 

@@ -1,8 +1,5 @@
 <template>
   <div>
-    <div class="page-header">
-      <n-button type="primary" @click="openCreate">新增字典</n-button>
-    </div>
     <n-card size="small" style="margin-bottom: 12px">
       <p style="margin: 0 0 4px 0"><strong>说明</strong></p>
       <p style="margin: 0; color: #666; font-size: 12px; line-height: 1.6">
@@ -13,6 +10,7 @@
     <div class="card-section" style="padding: 12px 16px; margin-bottom: 16px">
       <n-space>
         <n-select v-model:value="filterCategory" placeholder="按分类过滤" clearable style="width: 200px" :options="categoryOptions" @update:value="loadList" />
+        <n-button type="primary" @click="openCreate">新增字典</n-button>
       </n-space>
     </div>
     <n-data-table :columns="columns" :data="dicts" :loading="loading" :bordered="false" />

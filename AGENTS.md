@@ -589,8 +589,14 @@ DB 默认 `crm_password`(跟 docker-compose 默认对齐)。改 docker-compose �
 - remote:`git@github.com:Bancel3159/418CRMprogram.git`(SSH,认证身份 `Bancel3159`)
 - 本仓库 `user.name` / `user.email` 已设成 `Bancel3159` / `315985660@qq.com`(覆盖全局的 `JD Tool Dev`)
 - 首推 commit:`74949ca` / 218 files / 60239 行
-- `.gitignore` 已挡住:`.env`(根 + backend)、`backend/bin/`、`node_modules/`、`dist/`、`src-tauri/target/`、`*.log`、`.dev-logs/`、`backend/uploads/`、根目录调试残留(`drawer_check.txt` / `players*.json` / `players_check.txt`)
+- `.gitignore` 已挡住:`.env`(根 + backend)、`backend/bin/`、`node_modules/`、`dist/`、`src-tauri/target/`、`*.log`、`.dev-logs/`、`backend/uploads/`、根目录调试残留(`drawer_check.txt` / `players*.json` / `players_check.txt`)、`scripts/.shots/`、`scripts/.chrome-profile/`
 - 入库的 `.env` 只有 `backend/.env.example`(模板,无真实密钥)
+
+**提交约定**(2026-11-04 定):
+- 一次改动跨多个模块时**按模块拆 commit**,不要一个大杂烩:backend / desktop-follow / desktop-lead / web / docs+scripts 各一个,便于单独回滚
+- 信息用 conventional 前缀 + 中文描述:`feat(backend):` / `feat(web):` / `docs:` / `fix:` / `chore:`
+- ⚠️ **PowerShell 里多段落提交信息必须用 `git commit -F <file>`** —— `git commit -m 'a' -m '' -m 'b'` 里的那个空字符串会被吞,后面的 `-m` 参数连带正文一起被 git 当成 **pathspec** 解析,直接报 `error: pathspec '...' did not match any file(s) known to git`。做法:把正文写进一个文件(如 `.git\CRMSG.txt`,放在 `.git/` 内不污染仓库)再 `git commit -F`
+
 - 克隆后要跑起来:`cp backend/.env.example backend/.env` → 改 `CRM_JWT_SECRET` / `CRM_TURNSTILE_SECRET`
 
 ### 7.10 三端 `pnpm build` 从来没跑通过(vue-tsc 门禁)

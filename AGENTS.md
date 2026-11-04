@@ -65,7 +65,7 @@ E:\MyProject\418CRMprogram\
 │   │   └── styles/            # design tokens
 │   ├── scripts/dev-start.ps1  # hidden 窗口启 Vite :5273
 │   └── scripts/dev-stop.ps1
-├── desktop-lead/              # 拉新端
+├── desktop-lead/              # 前端提交
 │   ├── src/                   # Vue 前端
 │   ├── src-tauri/
 │   │   ├── src/lib.rs         # Rust 入口 + 全局快捷键 + DWM 圆角
@@ -73,6 +73,12 @@ E:\MyProject\418CRMprogram\
 │   │   └── target/debug/crm-desktop-lead.exe
 │   └── scripts/dev-start.ps1 / dev-stop.ps1
 ├── desktop-follow/            # 维护端(同 desktop-lead 结构)
+├── scripts/                   # 跨端验证脚本(2026-10-29 新增)
+│   ├── verify-window-controls.ps1  # 桌面端窗口功能端到端验证(拖动/缩放/最小化/最大化/关闭)
+│   ├── probe-ipc.js            # Tauri IPC ACL 探针(配 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)
+│   ├── probe-dom.js            # CDP 量 DOM 几何(#app 位置/热区/滚动容器)
+│   ├── shot-window.ps1         # 桌面端窗口截图
+│   └── shot-web-sider.js       # 无头 Chrome 出 web 端侧栏展开/折叠两态截图
 ├── shared/                    # 三端共享的类型(目前主要是文档/规范,代码复用不多)
 ├── docs/
 │   ├── REQUIREMENTS.md        # 业务需求 + ER 表设计
@@ -143,7 +149,13 @@ E:\MyProject\418CRMprogram\
 | beike | test123 | A 部拉新员(a_lead) | 直属下属:晴天/饼干 |
 | xingdong | test123 | A 部主管(a_manager) | 兴东 ← 贝壳 |
 | qingtian / qingdou | test123 | A 部员工(a_staff) | 兴东 → 晴天 → 贝壳 |
+| **p14_wangguan** | test123 | B 部主管(b_manager) | 小关 → 宁川 → 果圆 |
+| **p14_ningchuan** | test123 | B 部组长(b_lead) | 宁川 → 果圆 |
+| **p14_guoyuan** | test123 | B 部员工(b_staff) | 果圆 |
 | 等等 | — | — | 详见 DB `users` 表 |
+
+> P14 账号由 `backend/cmd/seed_p14` 生成(`go run ./cmd/seed_p14/`)。**按端登录**要带 `client`:`follow` / `lead` / `web`,角色不匹配直接拒登。
+> ⚠️ 历史遗留的同名账号(`ningchuan_legacy` / `xigndongg_legacy`)**已停用**,登不进去 —— 见 7.14。
 
 **演示游戏**:`TWD` / `GGW` / `TEST`(TEST 配了 webhook partner,带 HMAC)。
 
@@ -214,14 +226,22 @@ E:\MyProject\418CRMprogram\
 - 如果想要"7 天内永不踢出",需要前端在 401 时主动调 `/auth/refresh` 续 access(暂未做)
 - 文件:`backend/.env`、`backend/internal/config/config.go`
 
-### 6.7 Lead 端窗口圆角(DWM API)
+### 6.7 桌面端窗口圆角(DWM API)+ 自定义窗口栏
 
 - `tauri.conf.json`:`decorations:false + transparent:true + shadow:false`
 - OS 窗口**用 DWM API** `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND)` 强制圆角
 - 前端 `#app { border-radius:14px; overflow:hidden; transform:translateZ(0); }`(transform 让 #app 成为 fixed 子元素的 containing block,这样 overflow 才能裁剪 WindowControls)
-- `box-shadow` 用 CSS 自己造视觉深度(替代 OS 阴影)
+- **窗口本体(画布)必须透明,`#app` 内缩 14px 露出一圈,投影画在这一圈里** —— 这才是真正落在窗口**外侧**的阴影,见 7.19
 - `WindowControls.vue` 关闭按钮 `border-radius: 0 14px 0 0` 同步窗角
-- `MainLayout.vue` header `padding: 0 90px 0 18px`,用户名 tag 推到控件左侧
+- **两端都有 `WindowControls.vue`**(lead / follow 各一份,内容基本一致):
+  - lead 端挂在 `src/App.vue`(全局),follow 端同样挂在 `src/App.vue`(2026-10-29 从 MainLayout 提到 App.vue,这样登录页也有窗口控件)
+  - follow 端主界面 header 兼作拖拽区:`data-tauri-drag-region="deep"`
+  - lead 端顶部 28px 蓝色拖拽条:`data-tauri-drag-region="deep"`,`.resize-top` 用 `z-index:9999` 盖住拖拽条,否则顶部 6px 永远只能拖不能缩
+- header 右侧留白 = 窗口控件宽度 + 18px:lead `padding: 0 126px 0 18px`(3×36),follow `padding: 0 106px 0 16px`(3×34)
+- 最大化时:`WindowControls` 把 `document.documentElement.dataset.maximized` 置 `1`,CSS 里 `html[data-maximized="1"] #app { inset:0; border-radius:0; box-shadow:none }` 铺满整屏
+- ⚠️ **自定义窗口栏的所有动作都走 Tauri IPC,必须开 ACL 权限** —— 见 7.18,这是 2026-10-29 排查出来的真凶
+- ⚠️ **resize 热区的方法名是 `startResizeDragging`,不是 `startResize`** —— 见 7.19
+- 验证:`scripts\verify-window-controls.ps1 -App lead|follow`(真点按钮 + 模拟拖拽 + 模拟缩放 + 断言窗口原生状态)
 
 ### 6.8 删了的东西(回收站可恢复,别再加回来)
 
@@ -260,7 +280,7 @@ E:\MyProject\418CRMprogram\
 - UI:
   - 配置中心 4 tabs(字典/扩展字段/**玩家列表字段配置**/**订单列表字段配置**)
   - 「玩家列表字段配置」「订单列表字段配置」共用 `web/src/components/ListViewEditor.vue`
-  - 字段池按 source 分组(拉新端核心/聚合/时间/维护端跟进/订单聚合/自定义扩展等)
+  - 字段池按 source 分组(前端提交/聚合/时间/后端跟进/订单聚合/自定义扩展等)
   - 已配置字段支持 ↑↓ 排序、✎ 编辑(显示名/列宽/对齐/formatter)、✕ 移除
   - 顶部「保存」+「放弃改动」,有 dirty 标记
 - 列表页消费:Players.vue / orders/List.vue 启动时拉默认视图,`computed` 动态构建 `columns`,formatter 派发(tag / money / datetime / number / user_list 等)
@@ -362,12 +382,12 @@ E:\MyProject\418CRMprogram\
 
 **新增 `backend/cmd/seed_p14/main.go`**
 - 10 个场景 × 3 个玩家 = 30 线索,覆盖完整生命周期:
-  L1 新注册未认领 / L2 已认领未跟进 / L3 已跟进已付费 / L4 付费即将离线 /
+  L1 新注册未认领 / L2 已对接未跟进 / L3 已跟进已付费 / L4 付费即将离线 /
   L5 付费已离线流失 / L6 流失后重新激活 / **L7 已归档 + 历史订单** /
   L8 多渠道多区服 / L9 扩展字段有值 / L10 超长文本特殊字符
 - 产出:6 游戏 / 30 线索 / 55 订单 / 27 跟进 / 27 提醒 / 12 流失
 - 账号密码统一 `test123`:`p14_wangguan`(B 主管) / `p14_ningchuan`(B 组长) / `p14_guoyuan`(B 员工);A 部 `p14_xingdong` / `p14_qingtian` / `p14_beike`
-- 用法:`go run ./cmd/seed_p14/`(追加) / `go run ./cmd/seed_p14/ -clean`(先清 P14- 前缀数据再生成)
+- 用法:`go run ./cmd/seed_p14/`(追加) / `go run ./cmd/seed_p14/ -clean`(先清 P14- 前缀数据再生成) / `go run ./cmd/seed_p14/ -fixusers`(只修用户:补上级 + 清理同名遗留账号)
 - 所有 player_id 带 `P14-` 前缀 —— 方便精准清理,不会误删真实数据
 - 用固定随机种子 `20261018` → 每次生成的数据可复现
 
@@ -420,6 +440,83 @@ ew WebSocket() + 主动 send({type:'subscribe'})
 
 **结论**:shared/ 继续保持占位(代码 0 复用)。三端共用同一套后端 + 同一套数据结构,这层复用已经够了;组件层强行抽象反而制造耦合。
 
+### 6.16 follow 端补齐(P15)+ 数据权限分层落地
+
+**背景**:2026-10-25 排查 follow 端欠账,分三批补齐(2026-10-29 完成)。
+
+**第一批(纯前端)**
+- 铃铛 / 告警图标:2026-10-19 去 emoji 时把图标字符删成了空 span,改为**内联 SVG**(两端都没装图标库,不引新依赖)
+- follow 端接游戏 / 渠道筛选:后端 `leadList` 补 `channel` 参数(注意 `lead.channel` 存的是 dict 的 **code**,不是 label)
+- follow 端「我的玩家」从 lead 维度改成**玩家维度**(`playerApi.list`),同时接 P10 `list_views` 动态列(`entity_type=player` 的 default 视图)
+- LeadDetail 加「玩家档案」卡片:聚合 + 充值记录(`playerApi.detail`,与 web 端 PlayerDrawer 同接口)
+
+**第二批(后端为主)**
+
+- **新增 `backend/internal/api/scope.go`** —— 可见范围的唯一出处:
+  | 函数 | 作用 |
+  |------|------|
+  | `visibleUserIDs(c)` | admin 不限制;主管=自己+**递归**下属;组长=自己+**直属**下属;员工=自己 |
+  | `descendantIDs(actorID, recursive)` | 按 `users.superior_id` 树算(**不依赖 dept_id**,老账号才有 dept_id) |
+  | `canAccessLead(c, lead)` | 从自由函数改成方法(原版组长"全部允许",现按范围收紧) |
+  | `visibleLeadScope(c)` | 给 orders 等派生表用的"可见 lead"子查询 |
+- `orderStats` / `orderList` **补 RBAC**(修复前 b_staff 能看到**全公司营收 + A/B 分账**)
+  - 未归属(`lead_id IS NULL`)的订单只有 admin 看得见
+- `leadRelease` 放开给组长(`canRelease` 改 `IsLead()`)+ 补范围校验(修复前 B 部主管能释放 A 部员工的线索)
+- `leadArchive` / `leadUpdate` 改用 `canAccessLead`
+- `stats/follow/mine` 加业绩字段:`total_revenue` / `paid_order_count` / `revenue_players` / `arpu` + `revenue_trend`
+  - 范围天然锁在 `claimed_by = me`,follow 端营收卡直接用它(不要直接用 `orderStats`)
+- **按端角色白名单**:`POST /auth/login` 加 `client` 字段(`lead` / `follow` / `web`),角色不匹配直接拒登
+  - follow=admin+b_*;lead=admin+a_*;web=admin+主管+组长
+  - follow 端 router 再加 `FOLLOW_ROLES` 兜底(旧 token 直接进也拦)
+
+**第三批**
+- **三端地址配置化**:新增 `src/config/api.ts`(`API_BASE_URL` + `buildWsUrl`)
+  - dev 不设 `VITE_API_BASE` → 相对路径走 Vite 代理
+  - prod 设 `VITE_API_BASE=https://crm.example.com` → HTTP / WS 都用它
+  - 修掉两个隐患:follow WS 用 `location.host`(Tauri 打包后变 `tauri.localhost` 直接断)、web WS 写死 `:8080`(上反代就断)
+- **follow 端 Tauri 窗口圆角**:`decorations:false + transparent:true + shadow:false` + DWM `DWMWCP_ROUND` + 新建 `WindowControls.vue`(最小化/最大化/关闭 + CSS resize 边缘)
+  - header 兼作拖拽区(`data-tauri-drag-region`),交互元素包 `.header-actions { -webkit-app-region: no-drag }`
+- follow 端侧栏品牌:只放「**海外**」徽标图标(不再有「后端 / 维护端」文字 —— 见 7.20),菜单项配内联 SVG 图标,收纳成 64px 时也能看到图标
+- LeadDetail 展示「最后跟进 / 最后活跃」时间
+
+**权限分层实测(2026-10-29)**
+
+| 角色 | 可见 paid 订单 | 可见 leads |
+|------|---------------|-----------|
+| b_staff 果圆 | 27 笔 / ¥4692.92 | 15(自己) |
+| b_lead 宁川 | 41 笔 / ¥7734.86 | 27(自己 12 + 直属下属 15) |
+| b_manager 小关 | 41 笔 / ¥7734.86 | 27(递归下属) |
+| admin | 69 笔 / ¥11317.47 | 39(全库) |
+
+- 跨级访问:guoyuan 访问 ningchuan 的 lead → **403**;wangguan 访问 → **200**(同部门跨级允许)
+- 越权释放 / 归档 → **403**;组长释放自己的 → **成功**
+
+**第四轮(2026-10-29 收尾,端到端验证时挖出来的)**
+- **`model.User.SuperiorID` 的 json tag 写错**(`json="superior_id"` 用了等号)→ API 返回的是字段名 `SuperiorID`,前端 `user.superior_id` 永远 undefined(见 7.13)
+- **`player` 列表补齐 P10 动态列要的字段**(`backend/internal/api/player.go`):
+  | 新字段 | 来源 |
+  |------|------|
+  | `latest_region` / `latest_channel` | 最新 lead 的 region / channel |
+  | `lead_status` | 最新 lead 的 status(pending/claimed/archived) |
+  | `is_paid` | `paid_order_count > 0` |
+  | `creator_names` / `claimer_names` | 新增 `fillUserNames()` 批量把 ids 映射成花名 |
+
+  修之前 player 默认视图 16 列里有 6 列永远显示「—」(web 端同样中招)
+- **follow 端 header 窄视口不再换行**:窗口控件改 `position: fixed`(同 lead 端),header 右侧留 106px,标题 `.header-title{white-space:nowrap}`,WS 文字 `.ws-status{white-space:nowrap}`
+- **seed_p14 新增 `-fixusers` 开关**:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动线索订单
+  - `cleanupLegacyDuplicates()` 会把「同花名、非 p14_ 前缀、且没有任何线索引用」的账号改名成 `<username>_legacy` 并停用
+- **web 端玩家列表点行打不开详情抽屉**(naive-ui 没有 `@row-click`)→ 改用 `:row-props`,见 7.16
+- **follow LeadDetail / web PlayerDrawer 的 tab、title 标题里写了 mustache 不插值** → 改成 `:title` / `:tab` 动态绑定,见 7.17
+
+**follow 端渲染实测(2026-10-29,p14_ningchuan / b_lead)**
+
+| 页面 | 结果 |
+|------|------|
+| 今日待办 | 待处理 10 / 高优先级 5 / 中优先级 0 / 已完成 0,10 张卡片(付费离线 · 付费每日跟进)全部带去跟进按钮 |
+| 看板 | 总注册 11 / 待跟进 11 / 已付费 6(转化率 54.5%)/ 已流失 0;业绩 ¥3041.94 / 14 单 / 6 人 / ARPU ¥506.99 + 7 天营收柱状图;跟进规则卡显示阈值与 cron |
+| 我的玩家 | 16 列动态列全部有值(区服/渠道/是否付费/最新线索状态/拉新员/认领员) |
+| 玩家档案 | 基本信息(含最后跟进 / 最后活跃)+ 流转记录 + 玩家档案(6 笔订单)+ 写跟进 + 跟进历史 |
+
 ---
 
 ## 7. 踩过的坑(下次别再栽)
@@ -440,7 +537,7 @@ ew WebSocket() + 主动 send({type:'subscribe'})
 | Redis | 6379 | Docker crm-redis |
 | Go 后端 | **8080** | `backend/scripts/dev-start.ps1` |
 | web 主管后台 | **5273** | 原 5173 |
-| desktop-lead 拉新端 | **5274** | 原 5174 |
+| desktop-lead 前端提交 | **5274** | 原 5174 |
 | desktop-follow 维护端 | **5275** | 原 5175 |
 
 **为什么从 517x 迁到 527x**:Windows 排除端口范围(Hyper-V / WSL / Docker Desktop 自动保留)`5041-5240` 把 5173/5174/5175 全吞了,Vite bind `0.0.0.0` 时报 `EACCES: permission denied`。
@@ -495,6 +592,241 @@ DB 默认 `crm_password`(跟 docker-compose 默认对齐)。改 docker-compose �
 - `.gitignore` 已挡住:`.env`(根 + backend)、`backend/bin/`、`node_modules/`、`dist/`、`src-tauri/target/`、`*.log`、`.dev-logs/`、`backend/uploads/`、根目录调试残留(`drawer_check.txt` / `players*.json` / `players_check.txt`)
 - 入库的 `.env` 只有 `backend/.env.example`(模板,无真实密钥)
 - 克隆后要跑起来:`cp backend/.env.example backend/.env` → 改 `CRM_JWT_SECRET` / `CRM_TURNSTILE_SECRET`
+
+### 7.10 三端 `pnpm build` 从来没跑通过(vue-tsc 门禁)
+
+- 现象:`pnpm build` 报 `TS6305` / `TS6306` —— `tsconfig.json` 的 include 里带了 `vite.config.ts`,但 `tsconfig.node.json` 没开 `composite: true`
+- 修法(三端都改):`tsconfig.node.json` 加 `"composite": true`,`tsconfig.json` 的 include 去掉 `"vite.config.ts"`
+- 修完又暴露一批**既有**类型错误,同一类模式:
+  - `n-tag` 的 `type` 要**字面量联合**(`'info' | 'success' | 'default'`),不能直接返回 `string`
+  - naive-ui 的 `notification` **没有 `onClick`**,要用 `action: () => h(NButton, {...})` 代替
+  - 对象字面量当 map 用时 TS 会推成 `string`,要显式标 `Record<string, 'a' | 'b'>`
+- **教训**:改前端别只跑 `pnpm dev`(它不做类型检查),至少跑一次 `pnpm build`;`tauri build` 依赖它
+
+### 7.11 `seed_p14 -clean` 是软删,重复跑会堆积垃圾行
+
+- 原 `cleanAll` 用 `db.Where(...).Delete(&model.Lead{})` → GORM 软删,行还躺在表里
+- 每跑一次 `-clean`,表里就多 30 条 leads + 55 条 orders(而且 `count(*)` 照样算进去)
+- 修法:`Unscoped()` 硬删 + **先删从表**(reminders / follow_records 按 lead_id 查)再删主表
+- 顺带修:认领人池原来只从**组长**里挑 → 员工账号一条数据都没有(b_staff 登录 follow 端是空的,权限分层根本没法验)
+  - 改成「组长 + 员工」混合池,主管(b_manager)不直接认领
+
+### 7.12 Edit 工具对带 BOM 的 .go 文件匹配失败
+
+- `backend/internal/api/follow_record.go` 等是 **UTF-8 BOM** 文件
+- 用 `canAccessLead(c, &lead)` 这种子串做 old_string 会报 `Could not find the exact text`(其实是多处匹配,但错误消息不区分)
+- 解法:PowerShell 精确替换并保留 BOM:
+  ```powershell
+  $enc = New-Object System.Text.UTF8Encoding($true)
+  $txt = [System.IO.File]::ReadAllText($f)
+  $txt = $txt.Replace('old', 'new')
+  [System.IO.File]::WriteAllText($f, $txt, $enc)
+  ```
+
+### 7.13 Go struct tag 写错符号 = 静默失效(2026-10-29)
+
+- `backend/internal/model/user.go` 的 `SuperiorID` 写成了 `` `gorm:"index" json="superior_id"` `` —— **等号**
+- Go 的 `reflect.StructTag.Get("json")` 要求 `key:"value"`;写成 `key="value"` 时**不报错**,直接返回空串
+  → `encoding/json` 退回用字段名 → 接口返回 `"SuperiorID":33` 而不是 `"superior_id":33`
+- 危害:不崩不报错,只是前端读 `user.superior_id` 永远 undefined;web 端用户管理的「上级」下拉/筛选全是空的
+- **排查手法**(临时小程序,跑完删掉):
+  ```go
+  t := reflect.TypeOf(model.User{})
+  for i := 0; i < t.NumField(); i++ {
+      f := t.Field(i)
+      fmt.Printf("%-14s tag=%-42q json.Get=%q\n", f.Name, string(f.Tag), f.Tag.Get("json"))
+  }
+  ```
+  `json.Get=""` 就是 tag 没被识别
+- 注意:用 `grep` / `read` 看源码时 **`json:` 和 `json=` 肉眼极像**,一定要按字节确认(`0x3a` = 冒号,`0x3d` = 等号)
+
+### 7.14 P14 早期 seed 留下同名账号,登录后数据全空(2026-10-29)
+
+- 早期 seed 版本建的是无前缀账号(`username=ningchuan` / `xigndongg`),后来改成 `p14_` 前缀时**旧行没删**
+- DB 里于是同时存在两个「宁川」:`id=14 ningchuan` 和 `id=32 p14_ningchuan`
+- 登 `ningchuan` → JWT 里的 user id 是 14 → 待办 / 营收 / 可见线索**全是 0** → 极易误判成"功能没数据"
+- 已修:`seed_p14` 加 `cleanupLegacyDuplicates()` + `-fixusers` 开关,把这类账号改名 `<username>_legacy` 并停用
+- **教训**:测试账号的花名必须唯一;同名账号存在时,登录页要把 username 和 real_name 都列出来
+
+### 7.15 截图会卡在两个并发请求之间(2026-10-29)
+
+- 今日待办的统计卡(`loadCounts`)和列表(`loadList`)是**两个并发请求**
+- `loadList` 先返回(列表有 10 条)而 `loadCounts` 还没回来(统计卡还是 0)时截图 → 看起来像"列表有数据但统计全是 0"的 bug
+- 判据:console 里 `counts.value` 已经更新就只是渲染时序,**等一下再截图**
+- 顺带:`Promise.all` 里任一失败会整体 reject,`catch {}` 吞掉后统计卡会永久停在 0 —— 所以排查时别只看 DOM,要看接口
+
+### 7.16 naive-ui 的 n-data-table 没有 `@row-click`(2026-10-29)
+
+- `web/src/views/players/Players.vue` 用了 `@row-click="openDrawer"`,**从来没生效过** —— 玩家列表点行打不开详情抽屉
+- naive-ui 2.45.3 里 **根本没有 `onRowClick` 这个 prop**(全包 grep `RowClick` 零命中),只有 `:row-props`
+- 正确写法:
+  ```html
+  <n-data-table :row-props="rowProps" />
+  ```
+  ```ts
+  function rowProps(row: PlayerSummary) {
+    return { style: 'cursor: pointer', onClick: () => openDrawer(row) }
+  }
+  ```
+- 注意:行内的操作按钮要 `e.stopPropagation()`,否则点按钮会连带触发行点击
+
+### 7.17 Vue 模板属性里写 `{{ }}` 不会插值(2026-10-29)
+
+- `title="跟进历史 ({{ followRecords.length }})"` / `tab="线索 ({{ detail.leads.length }})"` 这类**写在 HTML 属性里的 mustache 是纯文本**,页面上原样显示
+- 改法:加冒号变成动态绑定 → `:title="'跟进历史 (' + followRecords.length + ')'"` / `:tab="'线索 (' + detail.leads.length + ')'"`
+- 全局扫一遍:`grep -n '="[^"]*{{' --include=*.vue`(本轮在 follow LeadDetail + web PlayerDrawer 各抓到几处)
+
+### 7.18 Tauri v2 ACL 没开窗口命令 → 拖动/最小化/最大化/关闭全废(2026-10-29)
+
+**症状**:lead / follow 两端的自定义圆角窗口栏,拖不动、最小化/最大化/关闭点了没反应。用户怀疑是"圆角"导致的。
+
+**真因跟圆角无关** —— 是 **Tauri v2 的 capability ACL 没授权窗口命令**。
+- 两端 `src-tauri/capabilities/default.json` 只写了 `core:default` + `core:window:default`
+- `core:window:default` **不含** `start-dragging / start-resize-dragging / minimize / maximize / unmaximize / unminimize / toggle-maximize / close / show / hide / set-focus`
+- 这些命令被 ACL 拦掉,前端 `appWindow.minimize()` 等全部 reject(静默失败,只在 webview console 里报错)
+
+**判别方法(别再靠猜)**:
+- 看生成物:`src-tauri/gen/schemas/acl-manifests.json` → `.'core:window'.default_permission.permissions`,一眼能看出 default 集合缺哪些
+- 直接探针(WebView2 远程调试,不用改 Rust):
+  ```powershell
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+  # 启动 app 后:
+  node scripts\probe-ipc.js http://127.0.0.1:9222 plugin:window|minimize plugin:window|start_dragging
+  # 修复前:{"ok":false,"err":"window.minimize not allowed. Permissions associated with this command: core:window:allow-minimize"}
+  ```
+
+**修法**:两端 `capabilities/default.json` 补权限(已加,别删):
+```
+core:window:allow-start-dragging / allow-start-resize-dragging / allow-minimize / allow-unminimize
+core:window:allow-maximize / allow-unmaximize / allow-toggle-maximize / allow-close
+core:window:allow-show / allow-hide / allow-set-focus
+```
+
+**连带踩到的坑**:
+
+1. **`data-tauri-drag-region` 裸属性几乎拖不动**:Tauri 的 drag.js 里裸属性 = "只认点在本元素身上的按下",点到标题文字(子元素)不触发。用 `data-tauri-drag-region="deep"` 才是整棵子树可拖(Tauri 2.11 起支持 `deep` / `false`)
+2. **改 capability 后 cargo 可能不重编**:cargo 指纹按 mtime 比对,用 `Copy-Item` 还原文件会保留旧 mtime → cargo 认为没变 → 编出来的 exe 还是旧的。还原后 `touch` 一下再 `cargo build`
+3. **exe 被运行时占用 → 编译报"拒绝访问 os error 5"**:先 `Stop-Process` 掉 `crm-desktop-lead` / `crm-desktop-follow` 再编
+4. **修复前"拖拽"其实是 OS 边缘缩放**:没授权时拖拽条上的按下会命中 tao 的 `WM_NCHITTEST` 命中区,表现为窗口右/下边界被拽着变长(左/上不动),不是移动 —— 看起来像"能拖",其实是 resize
+
+**验证脚本**:`scripts\verify-window-controls.ps1 -App lead|follow`
+- 用 UI Automation 按无障碍名找按钮并 Invoke(真点击,不是模拟坐标)
+- 用 `SendInput`/`mouse_event` 模拟拖拽,断言 **"位置变了且尺寸没变"**(防把 OS resize 误判成拖拽)
+- 断言 `IsIconic` / `IsZoomed` / `IsWindowVisible` 等原生窗口状态
+- follow 端会先自动登录(必要时用 `WEBVIEW2_USER_DATA_FOLDER` 指到空目录模拟全新用户)
+- 配套:`scripts\shot-window.ps1`(截图)、`scripts\probe-ipc.js`(ACL 探针)、`scripts\probe-dom.js`(量 DOM 几何)
+
+---
+
+### 7.19 透明窗口的投影 / resize 热区:四个连环坑(2026-10-30)
+
+需求:"窗口边缘外侧加阴影,明确窗口边界"。这一轮连带挖出 4 个真 bug。
+
+#### 坑 1:画布不透明 → 阴影只能画在窗口**内侧**
+
+- `html, body` 背景不透明 → webview 画布整块不透明 → `box-shadow` 画出来是**内阴影**,桌面上看窗口边缘仍是硬边
+- 判定方法:截图取边缘像素。窗口内圈如果是"页面底色"→ 画布不透明;如果是"桌面像素被压暗"→ 才是真外阴影
+  - 修好后实测:窗口外圈采样 = 桌面绿(22,155,85)渐变到 (20,127,76),白桌面 = 250 → 174
+- **修法**:`html, body { background: transparent }`,`#app` 自己带底色 + `inset:14px` 内缩,露出的一圈透明区正好用来画外投影
+- lead 端原来 `global.css` 写的是 `html, body, #app { background: var(--c-ink-50) }`(**html 不透明会传播到 canvas**),follow 端已经是 transparent —— 两端表现不一致的根源就在这
+- blur 别超过 14px,否则投影会被窗口边界裁出一道硬边
+
+#### 坑 2:`#app` 不能同时写 `height:100%` 和 `inset`
+
+`position:absolute + inset:14px + height:100%` → 高度按 100% 算,底部多出 14px 被窗口裁掉 → 底边圆角和底部投影直接消失。改成 `box-sizing:border-box; height:auto`。
+
+#### 坑 3:`index.html` 里遗留的 `#app { width:100vw; height:100vh }`
+
+- 这条老样式和 App.vue 的 `position:absolute; inset:14px` 冲突:**width 胜过 right**,`#app` 变成 580×680 起点 (14,14) → 右侧溢出 14px
+- 后果:右/下 resize 热区被挤出可视区(elementFromPoint 返回 null)、右上角关闭按钮被裁掉
+- **修法**:index.html 只留 `html, body` 的 reset,`#app` 的样式统一在 App.vue + global.css 维护
+- 排查手段:CDP 里把 `document.styleSheets` 全部规则捞出来,grep `#app`,一眼看到哪条规则在抢
+
+#### 坑 4:`startResize` 这个方法根本不存在
+
+- Tauri v2 JS API 的方法名是 **`startResizeDragging(direction)`**;写成 `startResize` 会抛 TypeError,被 `catch` 吞掉 → **四条 resize 热区一直是死的,而且完全没报错**
+- 正确签名:`startResizeDragging('East' | 'North' | 'NorthEast' | 'NorthWest' | 'South' | 'SouthEast' | 'SouthWest' | 'West')`
+- `@tauri-apps/api/window` 声明了 `ResizeDirection` 但**没 export**,得在本地 `type ResizeDirection = ...` 自己写一份
+- IPC 层面是通的:`plugin:window|start_resize_dragging` + `{label:'main', value:'East'}` → `{"ok":true}`
+
+**另外两个交互细节**:
+- `.resize-top`(`z-index:9999`)压在拖拽条(`z-index:9998`)上,自动化的抓取点必须避开最上面 5~6px,否则命中的是 resize 而不是拖动(验证脚本已改成抓 `top+25`)
+- CSS resize 热区贴在**卡片**边缘(比窗口边缘内缩 14px),原生 hit-test 区在**窗口**边缘 —— 两套并存,抓卡片边缘 6px 内才是 CSS 热区
+
+**配套探针**:
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+# ACL / IPC 探针(支持带参,注意 PowerShell 传参会把双引号吃掉,JSON 里用单引号):
+node scripts\probe-ipc.js http://127.0.0.1:9222 "plugin:window|start_resize_dragging::{'label':'main','value':'East'}"
+# DOM 几何探针(量 #app / 热区 / 滚动容器的真实位置):
+node scripts\probe-dom.js http://127.0.0.1:9222 "document.getElementById('app').getBoundingClientRect()"
+```
+
+**验证脚本**(已加缩放断言):`scripts\verify-window-controls.ps1 -App lead|follow`
+- 拖动:断言"位置变了且尺寸没变"
+- 缩放:抓卡片右缘(`Right-17`)往外拖 80px,断言 `dW>=40 且左边界不动`
+- 2026-10-30 实测:两端 **全部通过**(最小化 / 最大化还原 / 拖动 / 缩放 / 关闭)
+
+---
+
+### 7.20 follow 端界面瘦身(2026-11-02)
+
+用户一次性提了 5 条,全部只动 `desktop-follow/src`:
+
+| # | 需求 | 改法 |
+|---|------|------|
+| 1 | 公开池里那个「实时推送已连接 / 离线」标签去掉(顶部已经有连接状态,两处重复) | `views/Pool.vue` 删掉那个 `n-tag`;`wsStore` 仍被 `watch(lastMessage)` 用着,import 保留 |
+| 2 | 顶部用户只显示名字,不要身份 | `layouts/MainLayout.vue` 删掉 `role` 的 `n-tag`,只留 `real_name \|\| username` |
+| 3 | 每个菜单上下两个标题,去掉上面那个 | header 里的 `.header-title`(`route.meta.title`)删掉;各页面内容区自己的标题保留 —— 六个页面本来就都有内容区标题,删 header 标题不会让任何页面变成无标题 |
+| 4 | 左侧「后端」换成徽标图标,图标里两个字「海外」 | `.logo` 放 `.logo-mark`(32×32、圆角 10px、蓝色渐变、白字),抄 lead 端 `Login.vue` 的 `.brand-mark` 样式;展开时徽标右边补产品名「418后端玩家跟进」 |
+| 5 | 侧栏收纳后要显示图标(原来 64px 窄栏里是空白 + 「后/端」两行折行) | 5 个菜单项各配**内联 SVG** 图标(`menuIcon(paths)` helper,`h('svg', ...)`),`n-menu` 的 `collapsed-icon-size=20` 生效;侧栏加 `v-model:collapsed="siderCollapsed"`,收纳时用 `v-if` 摘掉文字、徽标居中 |
+
+**要点**:
+- 菜单图标一律**内联 SVG**,不引图标库、不用 emoji(AGENTS.md 明令禁止)
+- header 删掉标题后只剩操作区 → `.header-actions` 加 `margin-left: auto` 靠右(否则 `justify-content:space-between` + 单子元素会跑到左边)
+- 徽标 `.logo-mark` 写死 `flex: 0 0 auto` + `white-space: nowrap`,64px 窄栏里也不会折行
+- 侧栏 logo 展开 = [海外徽标] + 产品名「418后端玩家跟进」(14px/600,实测宽 109px,侧栏 200px 放得下);收纳 = 只剩徽标居中(`v-if` 直接摘掉文字,不做 CSS 隐藏,省一次重排)
+- `route.meta.title` 在 router 里保留(以后要面包屑还能用),只是不再渲染到 header
+- 验证:CDP 量到 `logoMark="海外"`、`headerText="开始接注册 | 已连接 | 果圆 | 登出"`(无标题无角色)、`roleTag=false`;侧栏收纳后 `siderW=64`、`textExists=false`、徽标 x=30(居中)、5 个图标都在
+
+---
+
+### 7.21 web 端侧栏折叠不显示图标(2026-11-04)
+
+**现象**:web 端(主管后台)左侧菜单收纳成 64px 窄栏后,每项只剩一块空白高亮块,没有任何图标。
+
+**根因**:naive-ui 的 `n-menu` 折叠后**只渲染 `icon` 字段**,没配 icon 就是纯空白 —— 不是 CSS 藏了,是 DOM 里根本没有 svg。
+
+**修法**(和 7.20 第 5 条同一套做法):
+- `web/src/layouts/MainLayout.vue` 加 `menuIcon(paths)` helper(`h('svg', ...)`,24×24 viewBox、stroke 1.8、`currentColor`),与 follow 端写法保持一致
+- 品牌区改成 [绿色「418」徽标] + 文字「CRM」,折叠时 `.logo--collapsed` 只留徽标并居中
+- ⚠️ **naive-ui 折叠后只显示父项 icon**,子菜单进浮层 —— 所以「系统管理」这个父项自己必须带 icon(齿轮),否则折叠后整个系统管理入口是空的
+
+| 菜单 | 图标 | 菜单 | 图标 |
+|------|------|------|------|
+| 数据看板 | 四宫格 | 用户管理 | 单人 |
+| 线索管理 | 剪贴板 | 部门管理 | 组织架构 |
+| 玩家列表 | 双人 | 游戏管理 | 游戏手柄 |
+| 订单数据 | 票据 | 配置中心 | 推子滑块 |
+| 系统管理 | 齿轮 | 系统日志 | 文档 |
+
+**新增出图脚本 `scripts/shot-web-sider.js`**(无头 Chrome 出图,复现步骤都在脚本里):
+```powershell
+# 1. 起无头 Chrome
+chrome.exe --headless=new --disable-gpu --hide-scrollbars --no-first-run `
+  --remote-debugging-port=9333 --user-data-dir=scripts\.chrome-profile `
+  --window-size=1600,900 http://127.0.0.1:5273/login
+# 2. 出图
+node scripts\shot-web-sider.js http://127.0.0.1:9333 scripts\.shots
+```
+- 脚本内直接 `fetch('/api/v1/auth/login', {client:'web'})` 拿 token 写 localStorage;前端路由守卫 `router.beforeEach` 会自动 `fetchMe`,不用手点登录
+- 折叠靠 `.click()` naive-ui 的 `.n-layout-toggle-button`(class 是这个,不是 `.n-layout-sider-trigger`)
+- 临时 profile 目录用完要删;**删除必须用纯顶层 `rm -- "<path>"`**(PowerShell 里 `rm` 是 `Remove-Item` 别名,写成 `rm -- "x" ; 其他命令` 会绕过回收站被安全策略拦)
+
+**验证**(`vue-tsc --noEmit` 之外的实际渲染断言):
+- 展开态 `siderW=220`、`items=5`、`svgCount=6`
+- 折叠态 `siderW=64`,5 个 `.n-menu-item-content` 里的 `<svg>` **全部存在且 20×20**
+- 出图:`scripts/.shots/web-sider-{expanded,collapsed,collapsed-zoom}.png`
 
 ---
 
@@ -563,4 +895,4 @@ docker exec crm-postgres psql -U crm -d crm_db -c "\dt"
 
 ---
 
-**最后更新**:2026-10-19 · 前端禁止 emoji / 箭头符号(用户偏好)+ P14 种子与数据通路修复(6.14)+ P13 全字段强制编辑(6.13)+ P12 实时通知(6.11/6.12)+ git 仓库初始化(7.9)。
+**最后更新**:2026-10-29 · follow 端补齐三批(P15)+ 数据权限分层落地(6.16)+ 端到端验证挖出的六个新坑(7.13 struct tag / 7.14 同名遗留账号 / 7.15 并发截图时机 / 7.16 naive-ui 无 row-click / 7.17 属性里不插值 / 7.10-7.12)+ 三端 API 地址配置化 + player 列表补齐 P10 动态列字段。

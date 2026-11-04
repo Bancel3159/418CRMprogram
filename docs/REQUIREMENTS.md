@@ -65,7 +65,7 @@
 | id | bigint PK | |
 | username | string unique | 登录账号 |
 | password_hash | string | bcrypt |
-| real_name | string | 真实姓名 |
+| real_name | string | 真实花名 |
 | role | enum | admin / a_manager / a_lead / a_staff / b_manager / b_lead / b_staff |
 | dept_id | FK → department | 所属部门 |
 | group_id | FK → department | 所属组（可选） |
@@ -116,7 +116,7 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | bigint PK | |
-| status | enum | **pending（公开池）/ claimed（已认领）/ archived（已流失）** |
+| status | enum | **pending（公开池）/ claimed（已对接）/ archived（已流失）** |
 | claimed_by | FK → user | 认领人（B 部员工） |
 | claimed_at | datetime | 认领时间 |
 | released_by | FK → user | 释放人（主管/admin），archived 时记录 |
@@ -386,7 +386,7 @@ admin 可配置**多条模板**，新线索提交时**随机抽取一条**渲染
 | 每个员工的维护玩家数 + 充值金额 | 一对一透明 |
 | 各游戏充值贡献 | TWD 占多少、其他游戏占多少 |
 | ARPU（人均充值） | 维护质量 |
-| 公开池待认领数 | B 部活跃度 |
+| 公开池等待对接数 | B 部活跃度 |
 | A → B 转化漏斗 | 拉新 → 充值 |
 | 跟进次数 / 玩家活跃度 | 长期维护 |
 

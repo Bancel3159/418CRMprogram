@@ -43,3 +43,9 @@ players_check.txt
 # Build
 backend/server
 web/dist/
+
+# 桌面端窗口验证的临时截图
+scripts/.shots/
+
+# 无头 Chrome 出图用的临时用户目录
+scripts/.chrome-profile/

@@ -10,8 +10,8 @@ import (
 type LeadStatus string
 
 const (
-	LeadStatusPending  LeadStatus = "pending"  // 公开池（待认领）
-	LeadStatusClaimed  LeadStatus = "claimed"  // 已认领
+	LeadStatusPending  LeadStatus = "pending"  // 公开池（等待对接）
+	LeadStatusClaimed  LeadStatus = "claimed"  // 已对接
 	LeadStatusArchived LeadStatus = "archived" // 已流失 / 归档
 )
 

@@ -28,11 +28,15 @@ type PlayerSummary struct {
 	LatestUsername string     `json:"latest_username"`
 	LatestCountry  string     `json:"latest_country"`
 	LatestIsTarget string     `json:"latest_is_target"`
+	LatestRegion   string     `json:"latest_region"`   // 最新 lead 的区服
+	LatestChannel  string     `json:"latest_channel"`  // 最新 lead 的渠道
+	LeadStatus     string     `json:"lead_status"`     // 最新 lead 的状态(pending/claimed/archived)
 
 	LeadCount      int64      `json:"lead_count"`
 	OrderCount     int64      `json:"order_count"`
 	PaidOrderCount int64      `json:"paid_order_count"`
 	TotalOrderAmount float64  `json:"total_order_amount"`
+	IsPaid         bool       `json:"is_paid"` // 该玩家是否有已支付订单
 
 	FirstLeadAt  *time.Time `json:"first_lead_at"`
 	LastLeadAt   *time.Time `json:"last_lead_at"`
@@ -42,6 +46,8 @@ type PlayerSummary struct {
 	CreatorIDs    []uint `json:"creator_ids"`
 	ClaimedByIDs  []uint `json:"claimed_by_ids"`
 	LeadIDs       []uint `json:"lead_ids"`
+	CreatorNames  []string `json:"creator_names"`  // 拉新员(花名),P10 动态列 user_list 用
+	ClaimerNames  []string `json:"claimer_names"`  // 认领员(花名)
 
 	// 扩展字段最新值(从最新一条 lead 抓)
 	Extension map[string]any `json:"extension,omitempty"`
@@ -74,31 +80,21 @@ func (r *Router) playerList(c *gin.Context) {
 	}
 
 	role := middleware.GetCurrentRole(c)
-	userID := middleware.GetCurrentUserID(c)
 
 	// 基础过滤(从 leads 派生玩家)
 	base := r.DB.Model(&model.Lead{})
 
-	// 权限过滤
+	// 权限过滤：admin 全量;主管=本部门全部;组长=自己+直属下属;员工=自己
 	switch role {
 	case model.RoleAdmin:
 		// 全量
-	case model.RoleAStaff, model.RoleBStaff:
-		base = base.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-	case model.RoleALead, model.RoleBLead:
-		// 组长:沿用 leadList 的语义(本人 + 自己下属,实际数据可访问性允许看自己的)
-		base = base.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-	case model.RoleAManager, model.RoleBManager:
-		// 主管:自己 + 直属下属
-		ids, err := r.subordinateIDs(userID)
-		if err != nil {
-			response.ServerError(c, "权限查询失败: "+err.Error())
+	default:
+		if ids, restricted := r.visibleUserIDs(c); restricted {
+			base = base.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
+		} else {
+			response.Forbidden(c, "无权访问玩家列表")
 			return
 		}
-		base = base.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
-	default:
-		response.Forbidden(c, "无权访问玩家列表")
-		return
 	}
 
 	// 用户筛选
@@ -174,6 +170,9 @@ func (r *Router) playerList(c *gin.Context) {
 		LatestUsername string
 		LatestCountry  string
 		LatestIsTarget string
+		LatestRegion   string
+		LatestChannel  string
+		LeadStatus     string
 		LeadCount      int64
 		FirstLeadAt    time.Time
 		LastLeadAt     time.Time
@@ -202,6 +201,15 @@ func (r *Router) playerList(c *gin.Context) {
 			COALESCE((SELECT is_target FROM leads_filtered lf
 			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
 			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_is_target,
+			COALESCE((SELECT region FROM leads_filtered lf
+			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_region,
+			COALESCE((SELECT channel FROM leads_filtered lf
+			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_channel,
+			COALESCE((SELECT status FROM leads_filtered lf
+			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+			   ORDER BY lf.created_at DESC LIMIT 1), '') AS lead_status,
 			COUNT(*) AS lead_count,
 			MIN(l.created_at) AS first_lead_at,
 			MAX(l.created_at) AS last_lead_at,
@@ -229,7 +237,8 @@ func (r *Router) playerList(c *gin.Context) {
 		var ra rowAgg
 		if err := rows.Scan(
 			&ra.PlayerID, &ra.GameID, &ra.LatestLeadID, &ra.LatestUsername, &ra.LatestCountry,
-			&ra.LatestIsTarget, &ra.LeadCount, &ra.FirstLeadAt, &ra.LastLeadAt, &ra.Extension,
+			&ra.LatestIsTarget, &ra.LatestRegion, &ra.LatestChannel, &ra.LeadStatus,
+			&ra.LeadCount, &ra.FirstLeadAt, &ra.LastLeadAt, &ra.Extension,
 			&ra.CreatorIDs, &ra.ClaimedByIDs, &ra.LeadIDs,
 		); err != nil {
 			response.ServerError(c, "扫描失败: "+err.Error())
@@ -242,6 +251,9 @@ func (r *Router) playerList(c *gin.Context) {
 			LatestUsername: ra.LatestUsername,
 			LatestCountry:  ra.LatestCountry,
 			LatestIsTarget: ra.LatestIsTarget,
+			LatestRegion:   ra.LatestRegion,
+			LatestChannel:  ra.LatestChannel,
+			LeadStatus:     ra.LeadStatus,
 			LeadCount:      ra.LeadCount,
 			FirstLeadAt:    &ra.FirstLeadAt,
 			LastLeadAt:     &ra.LastLeadAt,
@@ -282,6 +294,7 @@ func (r *Router) playerList(c *gin.Context) {
 		p.OrderCount = totalCount
 		p.PaidOrderCount = paidCount
 		p.TotalOrderAmount = totalAmount
+		p.IsPaid = paidCount > 0
 
 		// 最后跟进时间(取该玩家所有 lead 中最后一次跟进)
 		// SQL 层用 COALESCE 把 NULL 替换成 epoch,Go 层比较避免 nil deref
@@ -310,12 +323,68 @@ func (r *Router) playerList(c *gin.Context) {
 		players = append(players, p)
 	}
 
+	// 人员名字(P10 动态列的 creator_names / claimer_names 用)—— 一次批量查,避免逐行查询
+	r.fillUserNames(players)
+
 	response.OK(c, gin.H{
 		"list":      players,
 		"total":     total,
 		"page":      page,
 		"page_size": pageSize,
 	})
+}
+
+// fillUserNames 批量把 creator_ids / claimed_by_ids 映射成花名
+//
+// P10 的 player 默认视图里有「拉新员 / 认领员」两列(formatter=user_list),
+// 但 PlayerSummary 之前只返回 id,导致列永远显示「—」。这里补上名字数组。
+func (r *Router) fillUserNames(players []PlayerSummary) {
+	idSet := map[uint]bool{}
+	for _, p := range players {
+		for _, id := range p.CreatorIDs {
+			idSet[id] = true
+		}
+		for _, id := range p.ClaimedByIDs {
+			idSet[id] = true
+		}
+	}
+	if len(idSet) == 0 {
+		return
+	}
+	ids := make([]uint, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+
+	var users []model.User
+	r.DB.Unscoped().Where("id IN ?", ids).Find(&users)
+	nameMap := make(map[uint]string, len(users))
+	for _, u := range users {
+		name := u.RealName
+		if name == "" {
+			name = u.Username
+		}
+		nameMap[u.ID] = name
+	}
+
+	for i := range players {
+		players[i].CreatorNames = namesOf(nameMap, players[i].CreatorIDs)
+		players[i].ClaimerNames = namesOf(nameMap, players[i].ClaimedByIDs)
+	}
+}
+
+// namesOf 按 id 顺序取名字(取不到就跳过)
+func namesOf(nameMap map[uint]string, ids []uint) []string {
+	if len(ids) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if n, ok := nameMap[id]; ok {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // playerDetail 玩家详情(GET /api/v1/players/:player_id/:game_id)
@@ -341,7 +410,7 @@ func (r *Router) playerDetail(c *gin.Context) {
 		response.NotFound(c, "玩家不存在")
 		return
 	}
-	if !canAccessLead(c, &oneLead) {
+	if !r.canAccessLead(c, &oneLead) {
 		response.Forbidden(c, "无权查看该玩家")
 		return
 	}
@@ -445,23 +514,17 @@ func (r *Router) playerDetail(c *gin.Context) {
 // 权限:同 playerList(走同一套 RBAC 过滤)
 func (r *Router) playerKPI(c *gin.Context) {
 	role := middleware.GetCurrentRole(c)
-	userID := middleware.GetCurrentUserID(c)
 
 	base := r.DB.Model(&model.Lead{})
 	switch role {
 	case model.RoleAdmin:
-	case model.RoleAStaff, model.RoleBStaff, model.RoleALead, model.RoleBLead:
-		base = base.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-	case model.RoleAManager, model.RoleBManager:
-		ids, err := r.subordinateIDs(userID)
-		if err != nil {
-			response.ServerError(c, "权限查询失败: "+err.Error())
+	default:
+		if ids, restricted := r.visibleUserIDs(c); restricted {
+			base = base.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
+		} else {
+			response.Forbidden(c, "无权访问")
 			return
 		}
-		base = base.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
-	default:
-		response.Forbidden(c, "无权访问")
-		return
 	}
 
 	// 玩家总数

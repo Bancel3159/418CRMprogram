@@ -40,11 +40,11 @@ $orders.data.list | ForEach-Object { Write-Host "  [$($_.id)] $($_.order_no) ¥$
 
 Write-Host "`n=== 重新查看统计 ==="
 $stats = Invoke-RestMethod -Uri "$base/api/v1/orders/stats" -Headers $hdr -Method GET
-Write-Host "总营收: ¥$($stats.data.overview.total_revenue)"
+Write-Host "总流水: ¥$($stats.data.overview.total_revenue)"
 Write-Host "订单数: $($stats.data.overview.total_orders)"
 Write-Host "付费玩家: $($stats.data.overview.paid_players)"
 Write-Host "ARPU: ¥$($stats.data.overview.arpu)"
-Write-Host "A 队业绩: ¥$($stats.data.overview.a_team_revenue)"
-Write-Host "B 队业绩: ¥$($stats.data.overview.b_team_revenue)"
+Write-Host "前端业绩: ¥$($stats.data.overview.a_team_revenue)"
+Write-Host "后端业绩: ¥$($stats.data.overview.b_team_revenue)"
 
 Write-Host "`n✅ CSV 上传 + 三通道验证完成" -ForegroundColor Green

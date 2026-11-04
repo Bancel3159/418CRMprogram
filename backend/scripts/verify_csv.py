@@ -96,12 +96,12 @@ def main():
     print("\n=== 4. 上传后的统计 ===")
     r = get(f"{BASE}/api/v1/orders/stats", h)
     o = r["data"]["overview"]
-    print(f"总营收: ¥{o['total_revenue']}")
+    print(f"总流水: ${o['total_revenue']}")
     print(f"订单数: {o['total_orders']}")
     print(f"付费玩家: {o['paid_players']}")
-    print(f"ARPU: ¥{o['arpu']}")
-    print(f"A 队业绩: ¥{o['a_team_revenue']} ({o['a_team_orders']} 单)")
-    print(f"B 队业绩: ¥{o['b_team_revenue']} ({o['b_team_orders']} 单)")
+    print(f"ARPU: ${o['arpu']}")
+    print(f"前端业绩: ${o['a_team_revenue']} ({o['a_team_orders']} 单)")
+    print(f"后端业绩: ${o['b_team_revenue']} ({o['b_team_orders']} 单)")
     print(f"待人工绑定: {o['pending_orders']}")
 
     print("\n=== 5. 查看最新订单 ===")

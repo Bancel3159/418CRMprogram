@@ -54,23 +54,11 @@ func (r *Router) orderList(c *gin.Context) {
 
 	q := r.DB.Model(&model.Order{})
 
-	// 权限:主管看本部门,员工看自己参与的 lead
-	roleVal, _ := c.Get("role")
-	role, _ := roleVal.(model.Role)
-	userIDVal, _ := c.Get("userID")
-	userID, _ := userIDVal.(uint)
-
-	switch role {
-	case model.RoleAdmin, model.RoleAManager, model.RoleBManager:
-		// 全看
-	case model.RoleAStaff, model.RoleALead:
-		// A 部:只能看到自己创建的 lead 的订单
+	// 权限：admin 全量;主管=本部门全部;组长=自己+直属下属;员工=自己
+	// 未归属(lead_id IS NULL)的订单只有 admin 看得到 —— 它还没落到任何人头上
+	if ids, restricted := r.visibleUserIDs(c); restricted {
 		q = q.Joins("LEFT JOIN leads ON leads.id = orders.lead_id").
-			Where("leads.creator_id = ? OR orders.lead_id IS NULL", userID)
-	case model.RoleBStaff, model.RoleBLead:
-		// B 部:只能看到自己认领的 lead 的订单
-		q = q.Joins("LEFT JOIN leads ON leads.id = orders.lead_id").
-			Where("leads.claimed_by = ? OR orders.lead_id IS NULL", userID)
+			Where("leads.creator_id IN ? OR leads.claimed_by IN ?", ids, ids)
 	}
 
 	if filter.GameID > 0 {
@@ -424,20 +412,34 @@ func (r *Router) orderStats(c *gin.Context) {
 		}
 	}
 
+	// ============ 权限范围过滤 ============
+	// 非 admin:只统计"可见 lead"名下已归属的订单(可见范围见 scope.go)
+	// 未归属(lead_id IS NULL)的订单只有 admin 看得到
+	scope, scopeRestricted := r.visibleLeadScope(c)
+	if scopeRestricted {
+		q = q.Where("lead_id IN (?)", scope)
+	}
+
 	// 总览
 	var totalAmount float64
 	var totalCount int64
 	var pendingCount int64
 	q.Session(&gorm.Session{}).Select("COALESCE(SUM(amount),0)").Scan(&totalAmount)
 	q.Session(&gorm.Session{}).Count(&totalCount)
-	r.DB.Model(&model.Order{}).Where("attribution_status = ?", model.AttributionPending).Count(&pendingCount)
+
+	pendingQ := r.DB.Model(&model.Order{}).Where("attribution_status = ?", model.AttributionPending)
+	if scopeRestricted {
+		pendingQ = pendingQ.Where("lead_id IN (?)", scope)
+	}
+	pendingQ.Count(&pendingCount)
 
 	// 按玩家去重人数
+	paidQ := r.DB.Model(&model.Order{}).Where("status = ?", model.OrderStatusPaid)
+	if scopeRestricted {
+		paidQ = paidQ.Where("lead_id IN (?)", scope)
+	}
 	var paidPlayers int64
-	r.DB.Model(&model.Order{}).
-		Where("status = ?", model.OrderStatusPaid).
-		Distinct("player_id").
-		Count(&paidPlayers)
+	paidQ.Distinct("player_id").Count(&paidPlayers)
 
 	arpu := 0.0
 	if paidPlayers > 0 {
@@ -458,11 +460,13 @@ func (r *Router) orderStats(c *gin.Context) {
 		TotalAmount   float64
 		Count         int64
 	}
-	r.DB.Model(&model.Order{}).
+	splitQ := r.DB.Model(&model.Order{}).
 		Select("is_first_charge, COALESCE(SUM(amount),0) as total_amount, COUNT(*) as count").
-		Where("status = ? AND lead_id IS NOT NULL", model.OrderStatusPaid).
-		Group("is_first_charge").
-		Scan(&typeStats)
+		Where("status = ? AND lead_id IS NOT NULL", model.OrderStatusPaid)
+	if scopeRestricted {
+		splitQ = splitQ.Where("lead_id IN (?)", scope)
+	}
+	splitQ.Group("is_first_charge").Scan(&typeStats)
 
 	aTeamRevenue := 0.0
 	bTeamRevenue := 0.0
@@ -491,12 +495,13 @@ func (r *Router) orderStats(c *gin.Context) {
 			TotalAmount float64
 			Count       int64
 		}
-		r.DB.Model(&model.Order{}).
+		dayQ := r.DB.Model(&model.Order{}).
 			Select("DATE(order_time) as date, COALESCE(SUM(amount),0) as total_amount, COUNT(*) as count").
-			Where("status = ?", model.OrderStatusPaid).
-			Group("DATE(order_time)").
-			Order("date ASC").
-			Scan(&rows)
+			Where("status = ?", model.OrderStatusPaid)
+		if scopeRestricted {
+			dayQ = dayQ.Where("lead_id IN (?)", scope)
+		}
+		dayQ.Group("DATE(order_time)").Order("date ASC").Scan(&rows)
 		for _, row := range rows {
 			trends = append(trends, gin.H{
 				"date":   row.Date.Format("2006-01-02"),
@@ -512,11 +517,14 @@ func (r *Router) orderStats(c *gin.Context) {
 			TotalAmount float64
 			Count       int64
 		}
-		r.DB.Model(&model.Order{}).
+		gameQ := r.DB.Model(&model.Order{}).
 			Select("orders.game_id, games.code as game_code, games.name as game_name, COALESCE(SUM(orders.amount),0) as total_amount, COUNT(*) as count").
 			Joins("LEFT JOIN games ON games.id = orders.game_id").
-			Where("orders.status = ?", model.OrderStatusPaid).
-			Group("orders.game_id, games.code, games.name").
+			Where("orders.status = ?", model.OrderStatusPaid)
+		if scopeRestricted {
+			gameQ = gameQ.Where("orders.lead_id IN (?)", scope)
+		}
+		gameQ.Group("orders.game_id, games.code, games.name").
 			Order("total_amount DESC").
 			Scan(&rows)
 		for _, row := range rows {

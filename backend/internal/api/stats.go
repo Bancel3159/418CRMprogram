@@ -53,13 +53,13 @@ func parseTimeRange(c *gin.Context) TimeRange {
 // overviewResp 总览响应
 type overviewResp struct {
 	LeadCount      int64 `json:"lead_count"`       // 总线索数
-	PoolCount      int64 `json:"pool_count"`       // 公开池（待认领）
-	ClaimedCount   int64 `json:"claimed_count"`    // 已认领
+	PoolCount      int64 `json:"pool_count"`       // 公开池（等待对接）
+	ClaimedCount   int64 `json:"claimed_count"`    // 已对接
 	ArchivedCount  int64 `json:"archived_count"`   // 已流失
 	TodayCount     int64 `json:"today_count"`      // 今日新增
 	WeekCount      int64 `json:"week_count"`       // 本周新增
 	MonthCount     int64 `json:"month_count"`      // 本月新增
-	ConversionRate float64 `json:"conversion_rate"` // 转化率（已认领 / 总数）
+	ConversionRate float64 `json:"conversion_rate"` // 转化率（已对接 / 总数）
 }
 
 // statsOverview 看板总览
@@ -94,14 +94,14 @@ func (r *Router) statsOverview(c *gin.Context) {
 	response.OK(c, resp)
 }
 
-// ========== 2. 拉新趋势（按天）==========
+// ========== 2. 注册趋势（按天）==========
 
 type trendItem struct {
 	Date  string `json:"date"`  // YYYY-MM-DD
 	Count int64  `json:"count"`
 }
 
-// statsTrend 拉新趋势（按天）
+// statsTrend 注册趋势（按天）
 func (r *Router) statsTrend(c *gin.Context) {
 	tr := parseTimeRange(c)
 
@@ -291,10 +291,10 @@ func (r *Router) statsByCountry(c *gin.Context) {
 
 // funnelResp 转化漏斗
 type funnelResp struct {
-	Created  int64 `json:"created"`   // 拉新总数
+	Created  int64 `json:"created"`   // 注册数量
 	Claimed  int64 `json:"claimed"`   // 已被 B 部认领
 	Archived int64 `json:"archived"`  // 流失
-	Active   int64 `json:"active"`    // 当前维护中（已认领未归档）
+	Active   int64 `json:"active"`    // 当前跟进中（已对接未归档）
 
 	// 转化率（百分比）
 	ClaimRate  float64 `json:"claim_rate"`   // claimed / created
@@ -407,7 +407,7 @@ type maintainerItem struct {
 	RealName      string `json:"real_name"`
 	Username      string `json:"username"`
 	DeptName      string `json:"dept_name"`
-	ActiveCount   int64  `json:"active_count"`   // 当前维护中
+	ActiveCount   int64  `json:"active_count"`   // 当前跟进中
 	TotalClaimed  int64  `json:"total_claimed"`  // 累计认领
 }
 
@@ -463,7 +463,7 @@ type hourlyItem struct {
 	Count int64 `json:"count"`
 }
 
-// statsHourlyDistribution 拉新时段分布
+// statsHourlyDistribution 注册时段分布
 func (r *Router) statsHourlyDistribution(c *gin.Context) {
 	tr := parseTimeRange(c)
 

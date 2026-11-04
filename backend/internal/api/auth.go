@@ -21,6 +21,10 @@ type LoginReq struct {
 	Username        string `json:"username" binding:"required"`
 	Password        string `json:"password" binding:"required"`
 	TurnstileToken  string `json:"turnstile_token"`
+	// Client 登录端标识(可选):lead / follow / web
+	// 用于按端校验角色(例如 A 部员工不能登维护端)。
+	// 不传 = 不限制(向后兼容)
+	Client string `json:"client"`
 }
 
 // LoginResp 登录响应
@@ -79,6 +83,13 @@ func (r *Router) login(c *gin.Context) {
 	if user.Status != model.UserStatusEnabled {
 		audit.RecordUnauthLogin(c, false, req.Username, "账号已停用")
 		response.Fail(c, 1, "账号已停用")
+		return
+	}
+
+	// 4.5 按端校验角色(A 部员工不能登维护端,反之亦然)
+	if msg := checkClientRole(req.Client, user.Role); msg != "" {
+		audit.RecordUnauthLogin(c, false, req.Username, "client 角色校验失败: "+msg)
+		response.Fail(c, 1, msg)
 		return
 	}
 

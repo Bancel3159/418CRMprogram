@@ -40,7 +40,7 @@ func (r *Router) followRecordCreate(c *gin.Context) {
 		response.ServerError(c, "查询失败")
 		return
 	}
-	if !canAccessLead(c, &lead) {
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权限对该线索新增跟进")
 		return
 	}
@@ -90,7 +90,7 @@ func (r *Router) followRecordList(c *gin.Context) {
 		response.ServerError(c, "查询失败")
 		return
 	}
-	if !canAccessLead(c, &lead) {
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权限查看跟进记录")
 		return
 	}

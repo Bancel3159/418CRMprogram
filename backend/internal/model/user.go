@@ -68,7 +68,7 @@ type User struct {
 	Role         Role           `gorm:"size:20;not null;index" json:"role"`
 	DeptID       *uint          `gorm:"index" json:"dept_id"`     // 部门 ID（保留字段,JWT/WS 仍在用）
 	GroupID      *uint          `gorm:"index" json:"group_id"`     // 组 ID（可选）
-	SuperiorID   *uint          `gorm:"index" json="superior_id"` // 归属 / 上级（指向另一个用户的 ID）
+	SuperiorID   *uint          `gorm:"index" json:"superior_id"` // 归属 / 上级（指向另一个用户的 ID）
 	Status       UserStatus     `gorm:"size:20;not null;default:'enabled'" json:"status"`
 	AcceptOrders bool           `gorm:"not null;default:true" json:"accept_orders"` // 是否接单（follow 端公开池广播接收开关）
 	LastLoginAt  *time.Time     `json:"last_login_at"`

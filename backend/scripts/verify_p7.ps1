@@ -24,13 +24,13 @@ $orders.data.list | ForEach-Object { Write-Host "  [$($_.id)] $($_.order_no) ¥$
 
 Write-Host "`n=== 5. 订单统计 ===" -ForegroundColor Cyan
 $stats = Invoke-RestMethod -Uri "$base/api/v1/orders/stats" -Headers $hdr -Method GET
-Write-Host "总营收: ¥$($stats.data.overview.total_revenue)"
+Write-Host "总流水: ¥$($stats.data.overview.total_revenue)"
 Write-Host "总订单数: $($stats.data.overview.total_orders)"
 Write-Host "付费玩家: $($stats.data.overview.paid_players)"
 Write-Host "ARPU: ¥$($stats.data.overview.arpu)"
 Write-Host "待人工: $($stats.data.overview.pending_orders)"
-Write-Host "A 团队业绩: ¥$($stats.data.overview.a_team_revenue) ($($stats.data.overview.a_team_orders) 单)"
-Write-Host "B 团队业绩: ¥$($stats.data.overview.b_team_revenue) ($($stats.data.overview.b_team_orders) 单)"
+Write-Host "前端业绩: ¥$($stats.data.overview.a_team_revenue) ($($stats.data.overview.a_team_orders) 单)"
+Write-Host "后端业绩: ¥$($stats.data.overview.b_team_revenue) ($($stats.data.overview.b_team_orders) 单)"
 
 Write-Host "`n=== 6. 仅看待绑定订单 ===" -ForegroundColor Cyan
 $pending = Invoke-RestMethod -Uri "$base/api/v1/orders?unbound=true" -Headers $hdr -Method GET
@@ -73,7 +73,7 @@ try {
 
 Write-Host "`n=== 11. 重新查看统计 (反映 webhook 新订单) ===" -ForegroundColor Cyan
 $stats2 = Invoke-RestMethod -Uri "$base/api/v1/orders/stats" -Headers $hdr -Method GET
-Write-Host "总营收(已含 webhook): ¥$($stats2.data.overview.total_revenue)"
+Write-Host "总流水(已含 webhook): ¥$($stats2.data.overview.total_revenue)"
 Write-Host "总订单数: $($stats2.data.overview.total_orders)"
 
 Write-Host "`n✅ 全部验证完成" -ForegroundColor Green

@@ -219,17 +219,17 @@ func (r *Router) setupRoutes() {
 			stats := authorized.Group("/stats")
 			{
 				stats.GET("/overview", r.statsOverview)               // 4 卡总览
-				stats.GET("/trend", r.statsTrend)                   // 拉新趋势
+				stats.GET("/trend", r.statsTrend)                   // 注册趋势
 				stats.GET("/by-game", r.statsByGame)                 // 按游戏
 				stats.GET("/by-channel", r.statsByChannel)           // 按渠道
 				stats.GET("/by-country", r.statsByCountry)           // 按国家
 				stats.GET("/funnel", r.statsFunnel)                 // 转化漏斗
-				stats.GET("/top-staff", r.statsTopStaff)             // 拉新排行
+				stats.GET("/top-staff", r.statsTopStaff)             // 注册排行
 				stats.GET("/top-maintainer", r.statsTopMaintainer)   // 维护排行
 				stats.GET("/hourly", r.statsHourlyDistribution)      // 时段分布
-				stats.GET("/mine", r.statsMine)                    // A 员工个人拉新看板(只看自己)
+				stats.GET("/mine", r.statsMine)                    // A 员工个人注册看板(只看自己)
 				stats.GET("/team", r.statsTeam)                    // 主管/组长看板:可选全体/某个员工
-				stats.GET("/team/members", r.statsTeamMembers)     // A 部成员 + 各自拉新数(做下拉选项)
+				stats.GET("/team/members", r.statsTeamMembers)     // A 部成员 + 各自注册数(做下拉选项)
 				stats.GET("/follow/mine", r.statsFollowMine)     // follow 端我的维护看板(只统计自己认领的 lead)
 			}
 

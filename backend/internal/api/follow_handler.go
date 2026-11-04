@@ -50,7 +50,7 @@ func (r *Router) leadCreateFollow(c *gin.Context) {
 		response.ServerError(c, "查询失败")
 		return
 	}
-	if !canAccessLead(c, &lead) {
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权限跟进该线索")
 		return
 	}

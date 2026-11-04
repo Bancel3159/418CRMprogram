@@ -25,7 +25,7 @@ import (
 //
 // 覆盖场景(每个玩家走一条不同的生命周期):
 //   L1 新注册未认领        → 公开池 / 今日待办 follow_new_register
-//   L2 已认领未跟进        → 今日待办 follow_new_register
+//   L2 已对接未跟进        → 今日待办 follow_new_register
 //   L3 已跟进已付费        → 今日待办 follow_paid_daily
 //   L4 付费玩家即将离线    → 今日待办 follow_paid_offline
 //   L5 付费玩家已离线流失  → is_lost = true
@@ -60,6 +60,13 @@ func main() {
 
 	log.Println("🌱 P14 全链路种子数据...")
 
+	// -fixusers:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动线索订单
+	if hasFlag("-fixusers") {
+		seedUsers(db)
+		log.Println("✓ 用户已修正")
+		return
+	}
+
 	if clean {
 		cleanAll(db)
 		log.Println("✓ 已清空 P14 数据")
@@ -85,8 +92,13 @@ func main() {
 }
 
 func hasCleanFlag() bool {
+	return hasFlag("-clean") || hasFlag("--clean")
+}
+
+// hasFlag 判断命令行参数是否存在
+func hasFlag(name string) bool {
 	for _, a := range os.Args {
-		if a == "-clean" || a == "--clean" {
+		if a == name {
 			return true
 		}
 	}
@@ -98,11 +110,12 @@ var rng = rand.New(rand.NewSource(20261018)) // 固定种子 → 可复现
 // ==================== 清理 ====================
 
 func cleanAll(db *gorm.DB) {
-	// 按 player_id 前缀删
-	db.Where("player_id LIKE ?", prefix+"%").Delete(&model.Order{})
-	db.Where("player_id LIKE ?", prefix+"%").Delete(&model.Lead{})
+	// 先清从表(必须在 leads 被删之前,否则按 lead_id 查不到)
 	db.Exec("DELETE FROM lead_follow_records WHERE lead_id IN (SELECT id FROM leads WHERE player_id LIKE ?)", prefix+"%")
 	db.Exec("DELETE FROM lead_reminders WHERE lead_id IN (SELECT id FROM leads WHERE player_id LIKE ?)", prefix+"%")
+	// 主表硬删(Unscoped:跳过软删,否则每次 -clean 都往表里堆软删行)
+	db.Unscoped().Where("player_id LIKE ?", prefix+"%").Delete(&model.Order{})
+	db.Unscoped().Where("player_id LIKE ?", prefix+"%").Delete(&model.Lead{})
 	log.Println("  已清理 orders / leads / follow_records / reminders")
 }
 
@@ -161,20 +174,28 @@ func ptrPartnerType(t model.PartnerType) *model.PartnerType { return &t }
 
 // ==================== 用户 ====================
 
+// seedUserDef P14 用户定义
+type seedUserDef struct {
+	User, Name string
+	Role       model.Role
+	Superior   string
+}
+
 func seedUsers(db *gorm.DB) (aStaff, bStaff, bLeads []model.User) {
-	defs := []struct {
-		User, Name string
-		Role       model.Role
-		Superior   string
-	}{
-		{"p14_qingtian", "晴天", model.RoleALead, ""},
-		{"p14_beike", "贝壳", model.RoleAStaff, "p14_qingtian"},
+	// 组织层级(AGENTS 6.1 的权限分层靠 users.superior_id 这棵树):
+	//   A 部:xingdong(主管) → qingtian(组长) → beike(员工)
+	//                          xingdong(主管) → liuliu(员工)
+	//   B 部:wangguan(主管)  → ningchuan(组长) → guoyuan(员工)
+	// ⚠️ 上级必须排在前面(下面按顺序取 superior)
+	defs := []seedUserDef{
 		{"p14_xingdong", "兴东", model.RoleAManager, ""},
+		{"p14_qingtian", "晴天", model.RoleALead, "p14_xingdong"},
+		{"p14_beike", "贝壳", model.RoleAStaff, "p14_qingtian"},
 		{"p14_liuliu", "刘六", model.RoleAStaff, "p14_xingdong"},
 
-		{"p14_ningchuan", "宁川", model.RoleBLead, ""},
 		{"p14_wangguan", "小关", model.RoleBManager, ""},
-		{"p14_guoyuan", "果圆", model.RoleBStaff, "p14_wangguan"},
+		{"p14_ningchuan", "宁川", model.RoleBLead, "p14_wangguan"},
+		{"p14_guoyuan", "果圆", model.RoleBStaff, "p14_ningchuan"},
 	}
 	for _, d := range defs {
 		var u model.User
@@ -188,22 +209,33 @@ func seedUsers(db *gorm.DB) (aStaff, bStaff, bLeads []model.User) {
 				Role:         d.Role,
 				Status:       model.UserStatusEnabled, // 枚举是 enabled/disabled,不是 active
 			}
-			if d.Superior != "" {
-				var sup model.User
-				if err := db.Where("username = ?", d.Superior).First(&sup).Error; err == nil {
-					u.SuperiorID = &sup.ID
-				}
-			}
 			if err := db.Create(&u).Error; err != nil {
 				log.Printf("  ❌ 用户 %s 失败: %v", d.User, err)
 				continue
 			}
 		}
+
+		// 设置上级(放在创建之后统一做:已存在的账号也会被修正,
+		// 不会出现"上级账号还没建好导致 superior_id 写不进去"的情况)
+		if d.Superior != "" {
+			var sup model.User
+			if err := db.Where("username = ?", d.Superior).First(&sup).Error; err == nil {
+				if u.SuperiorID == nil || *u.SuperiorID != sup.ID {
+					u.SuperiorID = &sup.ID
+					if err := db.Model(&u).Update("superior_id", sup.ID).Error; err != nil {
+						log.Printf("  ❌ 设置 %s 上级失败: %v", d.User, err)
+					}
+				}
+			} else {
+				log.Printf("  ❌ 找不到上级 %s(%s 的上级)", d.Superior, d.User)
+			}
+		}
+
 		switch d.Role {
 		case model.RoleALead:
 			aStaff = append(aStaff, u)
 		case model.RoleAStaff:
-			if aStaff[0].ID == u.ID {
+			if len(aStaff) > 0 && aStaff[0].ID == u.ID {
 				// p14_beike
 			} else {
 				aStaff = append(aStaff, u)
@@ -216,12 +248,50 @@ func seedUsers(db *gorm.DB) (aStaff, bStaff, bLeads []model.User) {
 			bStaff = append(bStaff, u)
 		}
 	}
+	cleanupLegacyDuplicates(db, defs)
 	log.Printf("✓ 用户 A部%d / B部%d", len(aStaff), len(bStaff)+len(bLeads))
 	return
 }
 
 func hashPassword(pw string) (string, error) {
 	return password.Hash(pw)
+}
+
+// cleanupLegacyDuplicates 清理历史遗留的"同名账号"
+//
+// 背景:早期 seed 版本建的是无前缀账号(username=ningchuan / real_name=宁川),
+// 后来改成 p14_ 前缀时旧行没删,DB 里就同时存在两个"宁川"。
+// 登录同名老账号 → JWT 里的 user id 是旧的 → 待办/营收/可见线索全是空的,
+// 极易误判成"功能没数据"。这里把这类残留账号改名并停用。
+//
+// 安全:只处理"没有任何线索引用(认领人 + 创建人)"的账号,避免误伤真实账号。
+func cleanupLegacyDuplicates(db *gorm.DB, defs []seedUserDef) {
+	for _, d := range defs {
+		var dupes []model.User
+		if err := db.Where("real_name = ? AND username <> ?", d.Name, d.User).Find(&dupes).Error; err != nil {
+			continue
+		}
+		for _, u := range dupes {
+			var leadCnt int64
+			db.Unscoped().Model(&model.Lead{}).
+				Where("claimed_by = ? OR creator_id = ?", u.ID, u.ID).
+				Count(&leadCnt)
+			if leadCnt > 0 {
+				log.Printf("  ⚠ 同名账号 %s(%s)仍被 %d 条线索引用,保留不动", u.Username, d.Name, leadCnt)
+				continue
+			}
+			newName := u.Username + "_legacy"
+			oldName := u.Username
+			if err := db.Model(&u).Updates(map[string]any{
+				"username": newName,
+				"status":   string(model.UserStatusDisabled),
+			}).Error; err != nil {
+				log.Printf("  ❌ 遗留账号 %s 处理失败: %v", oldName, err)
+				continue
+			}
+			log.Printf("  ⚠ 遗留同名账号 %s(%s)→ %s(已停用)", oldName, d.Name, newName)
+		}
+	}
 }
 
 // ==================== 玩家 / 线索 / 订单 ====================
@@ -251,7 +321,7 @@ func seedPlayers(db *gorm.DB, games []seedGame, aStaff, bStaff, bLeads []model.U
 	// 10 个场景 × 3 个玩家 = 30 个玩家,分散到 6 个游戏
 	scenarios := []string{
 		"L1_新注册未认领",
-		"L2_已认领未跟进",
+		"L2_已对接未跟进",
 		"L3_已跟进已付费",
 		"L4_付费即将离线",
 		"L5_付费已离线流失",
@@ -328,9 +398,14 @@ func pickTarget() model.IsTarget {
 // applyScenario 按场景设置 lead 状态 + 生成订单 / 跟进记录
 func applyScenario(db *gorm.DB, lead *model.Lead, si int, scen string, now, createdAt time.Time, bStaff, bLeads []model.User) {
 	claimer := func() *uint {
-		pool := bLeads
-		if len(pool) == 0 {
-			pool = bStaff
+		// 认领人池:组长 + 员工
+		// (主管 b_manager 不直接认领 —— 他只看下属的;员工必须有玩家,
+		//  否则 b_staff 账号登录 follow 端是空的,验证不了权限分层)
+		pool := append([]model.User{}, bLeads...)
+		for _, u := range bStaff {
+			if u.Role == model.RoleBStaff {
+				pool = append(pool, u)
+			}
 		}
 		if len(pool) == 0 {
 			return nil
@@ -343,7 +418,7 @@ func applyScenario(db *gorm.DB, lead *model.Lead, si int, scen string, now, crea
 	case 0: // L1 新注册未认领 —— 保持 pending,无订单
 		// do nothing
 
-	case 1: // L2 已认领未跟进 —— claimed + claimed_at,但没有 follow_record
+	case 1: // L2 已对接未跟进 —— claimed + claimed_at,但没有 follow_record
 		lead.Status = model.LeadStatusClaimed
 		lead.ClaimedBy = claimer()
 		t := createdAt.Add(2 * time.Hour)

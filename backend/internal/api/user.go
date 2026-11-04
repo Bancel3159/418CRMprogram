@@ -91,7 +91,7 @@ func (r *Router) userList(c *gin.Context) {
 		}
 	}
 	if keyword != "" {
-		// 账号 / 真实姓名 模糊
+		// 账号 / 真实花名 模糊
 		like := "%" + keyword + "%"
 		q = q.Where("username ILIKE ? OR real_name ILIKE ?", like, like)
 	}

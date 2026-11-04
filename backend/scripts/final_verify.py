@@ -56,11 +56,11 @@ print("4. 上传前的统计")
 print("=" * 50)
 code, r = req("GET", f"{BASE}/api/v1/orders/stats", headers=H)
 o = r['data']['overview']
-print(f"  总营收: ¥{o['total_revenue']:.2f}")
+print(f"  总流水: ${o['total_revenue']:.2f}")
 print(f"  订单数: {o['total_orders']}")
-print(f"  ARPU: ¥{o['arpu']:.2f}")
-print(f"  A 队业绩: ¥{o['a_team_revenue']:.2f} ({o['a_team_orders']} 笔)")
-print(f"  B 队业绩: ¥{o['b_team_revenue']:.2f} ({o['b_team_orders']} 笔)")
+print(f"  ARPU: ${o['arpu']:.2f}")
+print(f"  前端业绩: ${o['a_team_revenue']:.2f} ({o['a_team_orders']} 笔)")
+print(f"  后端业绩: ${o['b_team_revenue']:.2f} ({o['b_team_orders']} 笔)")
 prev_total = o['total_orders']
 prev_revenue = o['total_revenue']
 
@@ -136,12 +136,12 @@ print("8. 上传后的最终统计")
 print("=" * 50)
 code, r = req("GET", f"{BASE}/api/v1/orders/stats", headers=H)
 o = r['data']['overview']
-print(f"  总营收: ¥{o['total_revenue']:.2f} (Δ +¥{o['total_revenue']-prev_revenue:.2f})")
+print(f"  总流水: ${o['total_revenue']:.2f} (Δ +${o['total_revenue']-prev_revenue:.2f})")
 print(f"  订单数: {o['total_orders']} (Δ +{o['total_orders']-prev_total})")
 print(f"  付费玩家: {o['paid_players']}")
-print(f"  ARPU: ¥{o['arpu']:.2f}")
-print(f"  A 队业绩: ¥{o['a_team_revenue']:.2f} ({o['a_team_orders']} 笔)")
-print(f"  B 队业绩: ¥{o['b_team_revenue']:.2f} ({o['b_team_orders']} 笔)")
+print(f"  ARPU: ${o['arpu']:.2f}")
+print(f"  前端业绩: ${o['a_team_revenue']:.2f} ({o['a_team_orders']} 笔)")
+print(f"  后端业绩: ${o['b_team_revenue']:.2f} ({o['b_team_orders']} 笔)")
 print(f"  待人工绑定: {o['pending_orders']}")
 
 # 9. 查看最新订单

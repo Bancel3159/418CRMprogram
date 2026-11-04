@@ -65,6 +65,7 @@ func (r *Router) leadList(c *gin.Context) {
 	gameID := c.Query("game_id")
 	creatorID := c.Query("creator_id")
 	claimedBy := c.Query("claimed_by")
+	channel := strings.TrimSpace(c.Query("channel"))
 	keyword := strings.TrimSpace(c.Query("keyword"))
 
 	q := r.DB.Model(&model.Lead{})
@@ -75,6 +76,10 @@ func (r *Router) leadList(c *gin.Context) {
 		if id, err := strconv.ParseUint(gameID, 10, 64); err == nil {
 			q = q.Where("game_id = ?", id)
 		}
+	}
+	if channel != "" {
+		// 渠道存的是 dict.code(见 desktop-lead LeadNew.vue 的字典下拉)
+		q = q.Where("channel = ?", channel)
 	}
 	if creatorID != "" {
 		if id, err := strconv.ParseUint(creatorID, 10, 64); err == nil {
@@ -92,19 +97,9 @@ func (r *Router) leadList(c *gin.Context) {
 		q = q.Where("player_id ILIKE ? OR player_username ILIKE ? OR player_game_name ILIKE ?", like, like, like)
 	}
 
-	// 权限过滤：员工只看自己
-	role := middleware.GetCurrentRole(c)
-	userID := middleware.GetCurrentUserID(c)
-	switch role {
-	case model.RoleAStaff, model.RoleBStaff:
-		q = q.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-	case model.RoleALead, model.RoleBLead:
-		// 组长：本组所有数据（暂按本人 + 自己下属；P5+ 完善）
-		q = q.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-	case model.RoleAManager, model.RoleBManager:
-		// 主管：本部门所有（暂按本人 + 自己下属）
-		q = q.Where("creator_id = ? OR claimed_by = ?", userID, userID)
-		// admin：全部可见（不限制）
+	// 权限过滤：admin 全部可见;主管=本部门全部;组长=自己+直属下属;员工=自己
+	if ids, restricted := r.visibleUserIDs(c); restricted {
+		q = q.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
 	}
 
 	var total int64
@@ -186,7 +181,7 @@ func (r *Router) leadGet(c *gin.Context) {
 	}
 
 	// 权限检查
-	if !canAccessLead(c, &lead) {
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权限查看该线索")
 		return
 	}
@@ -344,10 +339,8 @@ func (r *Router) leadUpdate(c *gin.Context) {
 		return
 	}
 
-	// 权限：仅创建者或主管/admin
-	userID := middleware.GetCurrentUserID(c)
-	role := middleware.GetCurrentRole(c)
-	if lead.CreatorID != userID && !role.IsManager() {
+	// 权限：创建者 / 认领人 / 可见范围内的组长、主管、admin
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权修改该线索")
 		return
 	}
@@ -478,10 +471,10 @@ func (r *Router) leadClaim(c *gin.Context) {
 	})
 }
 
-// leadRelease 释放线索（仅主管/admin）
-//   - B 部主管：释放 B 部门员工认领的
-//   - A 部主管：释放 A 部员工认领的（A 部不直接认领，但可强制归档）
-//   - admin：全部可释放
+// leadRelease 释放线索（主管 / 组长 / admin）
+//
+// 范围校验用 r.canAccessLead:只能释放自己可见范围内的线索,
+// 避免跨部门 / 跨级释放别人的玩家。
 func (r *Router) leadRelease(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -491,7 +484,7 @@ func (r *Router) leadRelease(c *gin.Context) {
 
 	role := middleware.GetCurrentRole(c)
 	if !canRelease(role) {
-		response.Forbidden(c, "仅主管可释放")
+		response.Forbidden(c, "仅主管 / 组长可释放")
 		return
 	}
 
@@ -508,8 +501,14 @@ func (r *Router) leadRelease(c *gin.Context) {
 		return
 	}
 
+	// 范围校验:只能操作自己可见范围内的线索
+	if !r.canAccessLead(c, &lead) {
+		response.Forbidden(c, "无权释放该线索")
+		return
+	}
+
 	if lead.Status != model.LeadStatusClaimed {
-		response.Fail(c, 1, "只能释放已认领的线索")
+		response.Fail(c, 1, "只能释放已对接的线索")
 		return
 	}
 
@@ -554,7 +553,6 @@ func (r *Router) leadArchive(c *gin.Context) {
 		return
 	}
 
-	role := middleware.GetCurrentRole(c)
 	userID := middleware.GetCurrentUserID(c)
 
 	var lead model.Lead
@@ -567,11 +565,8 @@ func (r *Router) leadArchive(c *gin.Context) {
 		return
 	}
 
-	// 权限：创建者、认领人、主管、admin
-	canArchive := lead.CreatorID == userID ||
-		(lead.ClaimedBy != nil && *lead.ClaimedBy == userID) ||
-		role.IsManager()
-	if !canArchive {
+	// 权限：创建者、认领人、可见范围内的组长、主管、admin
+	if !r.canAccessLead(c, &lead) {
 		response.Forbidden(c, "无权归档")
 		return
 	}
@@ -615,31 +610,12 @@ func canClaim(role model.Role) bool {
 	return false
 }
 
-// canRelease 是否可释放线索（仅主管）
+// canRelease 是否可释放线索（主管 / 组长 / admin）
+//
+// 范围校验(能不能操作这条 lead)在 leadRelease 里用 r.canAccessLead 兜底,
+// 避免跨部门 / 跨级释放别人的玩家。
 func canRelease(role model.Role) bool {
-	return role.IsManager()
-}
-
-// canAccessLead 是否可访问线索详情
-func canAccessLead(c *gin.Context, lead *model.Lead) bool {
-	role := middleware.GetCurrentRole(c)
-	userID := middleware.GetCurrentUserID(c)
-
-	if role == model.RoleAdmin {
-		return true
-	}
-	// 创建者 / 认领人
-	if lead.CreatorID == userID {
-		return true
-	}
-	if lead.ClaimedBy != nil && *lead.ClaimedBy == userID {
-		return true
-	}
-	// 主管/组长：暂按"全部允许"（后续按部门数据权限细化）
-	if role.IsLead() {
-		return true
-	}
-	return false
+	return role.IsLead()
 }
 
 // leadDelete 删除线索（仅 admin，软删除）

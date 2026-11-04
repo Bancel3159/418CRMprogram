@@ -22,16 +22,16 @@ type ListViewAvailableField struct {
 // ==================== 玩家视图字段池 ====================
 
 var playerFieldPoolStatic = []ListViewAvailableField{
-	// 拉新端核心（最新 lead）
-	{Code: "game_code", Label: "游戏", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "player_id", Label: "玩家 ID", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "latest_username", Label: "玩家名", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "latest_country", Label: "国家", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "latest_is_target", Label: "是否目标", Source: "lead_basic", Formatter: "target_tag", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "latest_region", Label: "区服", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "latest_channel", Label: "渠道", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "is_paid", Label: "是否付费", Source: "lead_basic", Formatter: "paid_tag", GroupKey: "lead_basic", GroupName: "拉新端核心"},
-	{Code: "lead_status", Label: "最新线索状态", Source: "lead_basic", Formatter: "lead_status_tag", GroupKey: "lead_basic", GroupName: "拉新端核心"},
+	// 前端提交（最新 lead）
+	{Code: "game_code", Label: "游戏", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "player_id", Label: "玩家 ID", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "latest_username", Label: "玩家名", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "latest_country", Label: "国家", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "latest_is_target", Label: "是否目标", Source: "lead_basic", Formatter: "target_tag", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "latest_region", Label: "区服", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "latest_channel", Label: "渠道", Source: "lead_basic", Formatter: "default", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "is_paid", Label: "是否付费", Source: "lead_basic", Formatter: "paid_tag", GroupKey: "lead_basic", GroupName: "前端提交"},
+	{Code: "lead_status", Label: "最新线索状态", Source: "lead_basic", Formatter: "lead_status_tag", GroupKey: "lead_basic", GroupName: "前端提交"},
 
 	// 聚合字段
 	{Code: "lead_count", Label: "leads", Source: "lead_aggregation", Formatter: "number", GroupKey: "lead_aggregation", GroupName: "聚合"},
@@ -42,11 +42,11 @@ var playerFieldPoolStatic = []ListViewAvailableField{
 	{Code: "first_lead_at", Label: "首次线索", Source: "lead_time", Formatter: "datetime", GroupKey: "lead_time", GroupName: "时间"},
 	{Code: "last_lead_at", Label: "最后线索", Source: "lead_time", Formatter: "datetime", GroupKey: "lead_time", GroupName: "时间"},
 
-	// 维护端跟进
-	{Code: "follow_count", Label: "跟进数", Source: "follow_record", Formatter: "number", GroupKey: "follow_record", GroupName: "维护端跟进"},
-	{Code: "last_follow_at", Label: "最后跟进", Source: "follow_record", Formatter: "datetime", GroupKey: "follow_record", GroupName: "维护端跟进"},
-	{Code: "last_follow_type", Label: "最后跟进类型", Source: "follow_record", Formatter: "default", GroupKey: "follow_record", GroupName: "维护端跟进"},
-	{Code: "last_follow_content", Label: "最后跟进内容", Source: "follow_record", Formatter: "default", GroupKey: "follow_record", GroupName: "维护端跟进"},
+	// 后端跟进
+	{Code: "follow_count", Label: "跟进数", Source: "follow_record", Formatter: "number", GroupKey: "follow_record", GroupName: "后端跟进"},
+	{Code: "last_follow_at", Label: "最后跟进", Source: "follow_record", Formatter: "datetime", GroupKey: "follow_record", GroupName: "后端跟进"},
+	{Code: "last_follow_type", Label: "最后跟进类型", Source: "follow_record", Formatter: "default", GroupKey: "follow_record", GroupName: "后端跟进"},
+	{Code: "last_follow_content", Label: "最后跟进内容", Source: "follow_record", Formatter: "default", GroupKey: "follow_record", GroupName: "后端跟进"},
 
 	// 订单聚合
 	{Code: "order_count", Label: "订单数", Source: "order_summary", Formatter: "number", GroupKey: "order_summary", GroupName: "订单聚合"},

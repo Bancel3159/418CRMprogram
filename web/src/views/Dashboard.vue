@@ -15,23 +15,23 @@
     <n-grid :cols="4" :x-gap="16" :y-gap="16" responsive="screen" item-responsive>
       <n-gi span="1 m:1 l:1">
         <div class="stat-card">
-          <div class="label">拉新总数（{{ periodName }}）</div>
+          <div class="label">注册总数（{{ periodName }}）</div>
           <div class="value">{{ overview.lead_count || 0 }}</div>
           <div class="trend">今日 +{{ overview.today_count || 0 }} · 本周 +{{ overview.week_count || 0 }}</div>
         </div>
       </n-gi>
       <n-gi span="1 m:1 l:1">
         <div class="stat-card info">
-          <div class="label">待认领（公开池）</div>
+          <div class="label">等待对接</div>
           <div class="value">{{ overview.pool_count || 0 }}</div>
-          <div class="trend">B 部待处理</div>
+          <div class="trend"></div>
         </div>
       </n-gi>
       <n-gi span="1 m:1 l:1">
         <div class="stat-card success">
-          <div class="label">维护中</div>
+          <div class="label">跟进中玩家</div>
           <div class="value">{{ overview.claimed_count || 0 }}</div>
-          <div class="trend">B 部活跃玩家</div>
+          <div class="trend"></div>
         </div>
       </n-gi>
       <n-gi span="1 m:1 l:1">
@@ -44,24 +44,24 @@
     </n-grid>
 
     <!-- 转化漏斗 -->
-    <n-card title=" AB 转化漏斗" style="margin-top: 16px">
+    <n-card title=" 注册数据" style="margin-top: 16px">
       <n-grid :cols="4" :x-gap="16">
         <n-gi>
           <div style="text-align: center">
             <div style="font-size: 32px; font-weight: 700; color: #3b82f6">{{ funnel.created || 0 }}</div>
-            <div style="color: #6b7280">拉新总数</div>
+            <div style="color: #6b7280">注册总数</div>
           </div>
         </n-gi>
         <n-gi>
           <div style="text-align: center">
             <div style="font-size: 32px; font-weight: 700; color: #10b981">{{ funnel.claimed || 0 }}</div>
-            <div style="color: #6b7280">已认领 ({{ funnel.claim_rate?.toFixed(1) || 0 }}%)</div>
+            <div style="color: #6b7280">已对接 ({{ funnel.claim_rate?.toFixed(1) || 0 }}%)</div>
           </div>
         </n-gi>
         <n-gi>
           <div style="text-align: center">
             <div style="font-size: 32px; font-weight: 700; color: #f59e0b">{{ funnel.active || 0 }}</div>
-            <div style="color: #6b7280">维护中 ({{ funnel.active_rate?.toFixed(1) || 0 }}%)</div>
+            <div style="color: #6b7280">跟进中 ({{ funnel.active_rate?.toFixed(1) || 0 }}%)</div>
           </div>
         </n-gi>
         <n-gi>
@@ -72,16 +72,16 @@
         </n-gi>
       </n-grid>
       <div v-if="funnel.avg_claim_duration_seconds > 0" style="margin-top: 16px; color: #6b7280; font-size: 13px">
-         平均认领时长：<strong>{{ formatDuration(funnel.avg_claim_duration_seconds) }}</strong>（样本 {{ funnel.avg_claim_count }} 条）
+         平均对接时长：<strong>{{ formatDuration(funnel.avg_claim_duration_seconds) }}</strong>（注册 {{ funnel.avg_claim_count }} 条）
       </div>
     </n-card>
 
     <!-- P7：营收 / ARPU / A&B 业绩 -->
-    <n-card title="营收指标 (订单数据)" style="margin-top: 16px">
+    <n-card title="订单数据" style="margin-top: 16px">
       <n-grid :cols="6" :x-gap="12" :y-gap="12">
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat">
-            <div class="mini-label">总营收</div>
+            <div class="mini-label">总流水</div>
             <div class="mini-value" style="color: #18a058">¥{{ formatMoney(orderStats.total_revenue) }}</div>
             <div class="mini-sub">已支付订单</div>
           </div>
@@ -109,14 +109,14 @@
         </n-gi>
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat success-bg">
-            <div class="mini-label">A 队业绩(首单)</div>
+            <div class="mini-label">前端业绩</div>
             <div class="mini-value" style="color: #18a058">¥{{ formatMoney(orderStats.a_team_revenue) }}</div>
             <div class="mini-sub">{{ orderStats.a_team_orders || 0 }} 笔</div>
           </div>
         </n-gi>
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat info-bg">
-            <div class="mini-label">B 队业绩(续单)</div>
+            <div class="mini-label">后端业绩</div>
             <div class="mini-value" style="color: #2080f0">¥{{ formatMoney(orderStats.b_team_revenue) }}</div>
             <div class="mini-sub">{{ orderStats.b_team_orders || 0 }} 笔</div>
           </div>
@@ -129,9 +129,9 @@
     </n-card>
 
     <n-grid :cols="2" :x-gap="16" :y-gap="16" responsive="screen" item-responsive style="margin-top: 16px">
-      <!-- 拉新趋势（按天） -->
+      <!-- 注册趋势（按天） -->
       <n-gi span="1 m:1 l:1">
-        <n-card title="拉新趋势">
+        <n-card title="注册趋势">
           <div v-if="trend.length === 0" class="text-muted">暂无数据</div>
           <div v-else style="display: flex; align-items: flex-end; height: 180px; gap: 4px">
             <div
@@ -157,7 +157,7 @@
 
       <!-- 时段分布 -->
       <n-gi span="1 m:1 l:1">
-        <n-card title="拉新时段（按小时）">
+        <n-card title="注册时段（按小时）">
           <div v-if="hourly.length === 0" class="text-muted">暂无数据</div>
           <div v-else style="display: flex; align-items: flex-end; height: 180px; gap: 2px">
             <div
@@ -232,7 +232,7 @@
     <!-- 业绩排行 -->
     <n-grid :cols="2" :x-gap="16" :y-gap="16" responsive="screen" item-responsive style="margin-top: 16px">
       <n-gi span="1 m:1 l:1">
-        <n-card title=" A 部拉新 TOP 10">
+        <n-card title=" 前端注册榜">
           <div v-if="topStaff.length === 0" class="text-muted">暂无数据</div>
           <div v-else>
             <div v-for="(u, idx) in topStaff" :key="u.user_id" style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6">
@@ -248,7 +248,7 @@
       </n-gi>
 
       <n-gi span="1 m:1 l:1">
-        <n-card title=" B 部维护 TOP 10">
+        <n-card title=" 后端对接注册榜">
           <div v-if="topMaintainer.length === 0" class="text-muted">暂无数据</div>
           <div v-else>
             <div v-for="(u, idx) in topMaintainer" :key="u.user_id" style="display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6">

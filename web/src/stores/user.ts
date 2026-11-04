@@ -30,7 +30,7 @@ export const useUserStore = defineStore('user', () => {
   })
 
   async function login(username: string, password: string, turnstileToken = '') {
-    const resp: any = await authApi.login({ username, password, turnstile_token: turnstileToken })
+    const resp: any = await authApi.login({ username, password, turnstile_token: turnstileToken, client: 'web' })
     const data = resp.data
     token.value = data.access_token
     refreshToken.value = data.refresh_token

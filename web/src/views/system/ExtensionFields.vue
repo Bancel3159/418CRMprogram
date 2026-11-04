@@ -2,7 +2,7 @@
   <div>
     <div class="page-header">
       <n-space>
-        <n-tag type="info" size="small">管理员配置：前端需要新增字段</n-tag>
+        <n-tag type="info" size="small">前端需要新增字段时，联系管理员配置</n-tag>
         <n-button type="primary" @click="openCreate">新增选项</n-button>
       </n-space>
     </div>
@@ -10,9 +10,9 @@
     <n-card size="small" style="margin-bottom: 12px">
       <p style="margin: 0 0 4px 0"><strong>说明</strong></p>
       <p style="margin: 0; color: #666; font-size: 12px; line-height: 1.6">
-        • <strong>code</strong>:字段英文 key,提交后存入 lead.extension JSON 的这个字段,不可重复、不可修改<br>
-        • <strong>type</strong>:字段类型(text 单行 / textarea 多行 / number 数字 / select 下拉 / date 日期)<br>
-        • <strong>enabled</strong>:禁用后拉新端不再显示,但历史数据保留<br>
+        • <strong>code</strong>:关键字段，全英文，存入数据库，不可重复，不能修改<br>
+        • <strong>type</strong>:字段的类型(text：单行输入框、textarea：多行输入框、number：数字、select：下拉选项、date：日期)<br>
+        • <strong>enabled</strong>:某字段禁用后，注册端不会显示，但历史数据保留<br>
         • <strong>select 类型</strong>:可以填"候选项" JSON,或选择"引用字典分类"(优先);引用字典后选项与字典同步,免维护
       </p>
     </n-card>
@@ -271,7 +271,7 @@ async function handleSubmit() {
 }
 
 async function handleDelete(row: any) {
-  if (!confirm(`确认删除字段「${row.label}」(${row.code})?删除后历史数据保留,但拉新端不再显示。`)) return
+  if (!confirm(`确认删除字段「${row.label}」(${row.code})?删除后历史数据保留,但前端提交不再显示。`)) return
   try {
     await http.delete(`/lead-extension-fields/${row.id}`)
     message.success('已删除')

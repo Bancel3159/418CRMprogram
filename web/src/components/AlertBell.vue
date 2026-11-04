@@ -9,7 +9,21 @@
     <template #trigger>
       <div class="alert-bell" @click="openPopover">
         <n-badge :value="unreadCount" :max="99" :show="unreadCount > 0" :offset="[-4, 4]">
-          <span style="font-size: 20px"></span>
+          <svg
+            class="bell-icon"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
         </n-badge>
       </div>
     </template>
@@ -33,9 +47,7 @@
           @click="onAlertClick(a)"
         >
           <div class="alert-icon">
-            <span v-if="a.level === 'critical'"></span>
-            <span v-else-if="a.level === 'warning'"></span>
-            <span v-else></span>
+            <span :class="['alert-dot', `dot-${a.level}`]"></span>
           </div>
           <div class="alert-body">
             <div class="alert-title">{{ a.title }}</div>
@@ -53,6 +65,7 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { NPopover, NBadge, NButton, NSpace, useMessage } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { buildWsUrl } from '@/config/api'
 
 const message = useMessage()
 const router = useRouter()
@@ -83,10 +96,8 @@ function saveAlerts() {
 
 function connectWS() {
   if (!userStore.isAdmin) return
-  // 使用 Vite 代理:开发环境直接连 5173 的 /ws 代理
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  // 直接连后端端口(开发时是 8080)
-  const url = `${proto}//${window.location.hostname}:8080/ws?token=${userStore.token}`
+  // 地址来自 config/api:dev 走 Vite 代理,prod 用 VITE_API_BASE
+  const url = buildWsUrl('/ws', userStore.token)
   ws = new WebSocket(url)
 
   ws.onopen = () => {
@@ -244,6 +255,20 @@ onBeforeUnmount(() => {
   margin-right: 10px;
   font-size: 20px;
   line-height: 1;
+}
+
+.alert-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.alert-dot.dot-critical { background: #d03050; }
+.alert-dot.dot-warning { background: #f0a020; }
+.alert-dot.dot-info { background: #2080f0; }
+
+.bell-icon {
+  display: block;
 }
 
 .alert-body {

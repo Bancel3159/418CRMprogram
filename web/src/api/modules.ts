@@ -5,6 +5,8 @@ export interface LoginParams {
   username: string
   password: string
   turnstile_token?: string
+  // 登录端标识:后端按端校验角色(admin / 主管 / 组长才能登后台)
+  client?: 'web' | 'lead' | 'follow'
 }
 
 export interface LoginResp {
@@ -230,6 +232,15 @@ export interface Order {
   attributor?: User
 }
 
+// 合作方(已合并到 Game.partner_config,这里只保留订单关联需要的最小字段)
+export interface Partner {
+  id: number
+  code: string
+  name: string
+  status?: string
+  remark?: string
+}
+
 export interface OrderStats {
   total_revenue: number
   total_orders: number
@@ -292,7 +303,7 @@ export const uploadTemplateApi = {
 }
 
 // ============ 合作方(已合并到 Game.partner_config,以下为兼容保留) ============
-export type PartnerType = 'api' | 'webhook'
+// PartnerType 定义见上方「游戏」小节
 
 // ============ P8：操作日志 ============
 

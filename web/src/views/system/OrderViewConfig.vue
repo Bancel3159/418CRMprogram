@@ -2,7 +2,7 @@
   <div>
     <div class="page-header">
       <n-text depth="3" style="font-size: 12px">
-        订单列表由「订单核心 / 关联线索 / 元数据 / 数据回传原始字段」等聚合而成；从左侧字段池添加到右侧完成配置
+        订单列表由：前端字段 + 后端字段 + 订单及回传数据等聚合而成；从右侧字段池添加到左侧完成配置及排序
       </n-text>
     </div>
     <ListViewEditor entity-type="order" />

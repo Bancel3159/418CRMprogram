@@ -7,7 +7,7 @@
     <!-- 筛选 / 排序 -->
     <n-card size="small" :bordered="false" style="margin-bottom: 12px">
       <n-space :wrap="false" align="center">
-        <n-input v-model:value="filterKeyword" placeholder="账号 / 姓名(模糊)" clearable style="width: 200px" @keyup.enter="loadList" @clear="loadList" />
+        <n-input v-model:value="filterKeyword" placeholder="账号 / 花名(模糊)" clearable style="width: 200px" @keyup.enter="loadList" @clear="loadList" />
         <n-select v-model:value="filterRole" placeholder="角色" clearable style="width: 130px" :options="roleOptions" @update:value="loadList" />
         <n-select v-model:value="filterStatus" placeholder="状态" clearable style="width: 110px" :options="statusOptions" @update:value="loadList" />
         <n-select
@@ -48,7 +48,7 @@
         <n-form-item label="密码" v-if="!editing.id">
           <n-input v-model:value="editing.password" type="password" placeholder="至少 6 位" show-password-on="click" />
         </n-form-item>
-        <n-form-item label="真实姓名">
+        <n-form-item label="真实花名">
           <n-input v-model:value="editing.real_name" />
         </n-form-item>
         <n-form-item label="角色">
@@ -141,7 +141,7 @@ const statusOptions = [
 const sortByOptions = [
   { label: 'ID', value: 'id' },
   { label: '账号', value: 'username' },
-  { label: '姓名', value: 'real_name' },
+  { label: '花名', value: 'real_name' },
   { label: '角色', value: 'role' },
   { label: '状态', value: 'status' },
   { label: '最后登录', value: 'last_login_at' },
@@ -189,7 +189,7 @@ function onRoleChange() {
 const columns: DataTableColumns<User> = [
   { title: 'ID', key: 'id', width: 60 },
   { title: '账号', key: 'username', width: 130 },
-  { title: '姓名', key: 'real_name', width: 100 },
+  { title: '花名', key: 'real_name', width: 100 },
   {
     title: '角色',
     key: 'role',

@@ -1,11 +1,12 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import { createDiscreteApi } from 'naive-ui'
+import { API_BASE_URL } from '@/config/api'
 
 // 独立于组件的消息实例(可在 axios 拦截器等模块作用域中使用)
 const { message } = createDiscreteApi(['message'])
 
 const instance: AxiosInstance = axios.create({
-  baseURL: '/api/v1',
+  baseURL: API_BASE_URL,
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json'

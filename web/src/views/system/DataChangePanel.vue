@@ -171,9 +171,8 @@ function showDiff(row: any) {
 
   dialog.info({
     title: `${row.action} · ${row.target_label || row.target_type} #${row.target_id || '-'}`,
-    content: `${changedCount} 个字段发生变化 / 共 ${rows.length} 个字段`,
     positiveText: '关闭',
-    render: () => h('div', { style: 'max-height:60vh;overflow:auto' }, [
+    content: () => h('div', { style: 'max-height:60vh;overflow:auto' }, [
       h('table', { style: 'width:100%;border-collapse:collapse;font-size:12px' }, [
         h('thead', null, [h('tr', null, [
           h('th', { style: 'text-align:left;padding:4px;border-bottom:1px solid #e5e7eb' }, '字段'),

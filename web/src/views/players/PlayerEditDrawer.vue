@@ -5,9 +5,12 @@
     placement="right"
     @update:show="onClose"
   >
-    <n-drawer-content closable :title="title" :native-scrollbar="false">
-      <template #header-extra>
-        <n-tag type="warning" size="small" :bordered="false">P13 强制编辑 · 仅 admin</n-tag>
+    <n-drawer-content closable :native-scrollbar="false">
+      <template #header>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-size: 16px; font-weight: 600">{{ title }}</span>
+          <n-tag type="warning" size="small" :bordered="false">P13 强制编辑 · 仅 admin</n-tag>
+        </div>
       </template>
 
       <n-alert type="warning" :bordered="false" style="margin-bottom: 16px">
@@ -263,8 +266,8 @@ const gameOptions = ref<any[]>([])
 const userOptions = ref<any[]>([])
 
 const statusOptions = [
-  { label: '待认领 pending', value: 'pending' },
-  { label: '已认领 claimed', value: 'claimed' },
+  { label: '等待对接 pending', value: 'pending' },
+  { label: '已对接 claimed', value: 'claimed' },
   { label: '已流失 archived', value: 'archived' }
 ]
 const targetOptions = [

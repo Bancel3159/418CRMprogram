@@ -39,8 +39,8 @@ const filterGameId = ref<number | null>(null)
 const gameOptions = ref<{ label: string; value: number }[]>([])
 
 const statusOptions = [
-  { label: '待认领', value: 'pending' },
-  { label: '已认领', value: 'claimed' },
+  { label: '等待对接', value: 'pending' },
+  { label: '已对接', value: 'claimed' },
   { label: '已流失', value: 'archived' }
 ]
 
@@ -66,7 +66,7 @@ const statusType = (s: string) => {
   if (s === 'claimed') return 'success'
   return 'default'
 }
-const statusLabel = (s: string) => ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[s] || s)
+const statusLabel = (s: string) => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[s] || s)
 
 const columns: DataTableColumns<Lead> = [
   { title: 'ID', key: 'id', width: 60 },

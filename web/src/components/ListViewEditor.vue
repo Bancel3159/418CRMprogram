@@ -198,13 +198,13 @@ function formatterOptionsFor(source: string) {
 
 function sourceLabel(source: string) {
   const map: Record<string, string> = {
-    lead_basic: '拉新端核心',
+    lead_basic: '前端提交',
     lead_aggregation: '聚合',
-    lead_time: '时间',
-    follow_record: '维护端跟进',
+    lead_time: '注册提交时间',
+    follow_record: '后端跟进',
     order_summary: '订单聚合',
     order_core: '订单核心',
-    order_time: '时间',
+    order_time: '订单时间',
     lead_joined: '关联线索',
     order_meta: '元数据',
     extension: '自定义扩展',
@@ -343,13 +343,13 @@ async function save() {
   }
   submitting.value = true
   try {
-    const payload = {
+    const payload: { fields?: ListViewField[] } = {
       fields: configuredFields.value.map((f) => ({
         code: f.code,
         label: f.label,
         source: f.source,
         width: f.width,
-        align: f.align || 'left',
+        align: (f.align || 'left') as ListViewField['align'],
         formatter: f.formatter || 'default'
       }))
     }
@@ -357,7 +357,7 @@ async function save() {
     view.value = resp.data
     originalFields.value = JSON.parse(JSON.stringify(resp.data.fields || []))
     message.success('已保存')
-    emit('saved', view.value)
+    emit('saved', view.value as ListView)
   } catch (e: any) {
     message.error('保存失败：' + (e?.message || ''))
   } finally {

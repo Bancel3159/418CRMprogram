@@ -23,7 +23,7 @@
       :row-key="(row: any) => `${row.player_id}-${row.game_id}`"
       @update:page="(p: number) => { pagination.page = p; loadList() }"
       @update:page-size="(s: number) => { pagination.pageSize = s; pagination.page = 1; loadList() }"
-      @row-click="openDrawer"
+      :row-props="rowProps"
     />
 
     <!-- 详情抽屉 -->
@@ -89,6 +89,15 @@ function openDrawer(row: PlayerSummary) {
   drawerShow.value = true
 }
 
+// naive-ui 的 n-data-table 没有 @row-click 这个 prop(2.45 里只有 :row-props),
+// 点行打开详情必须走 rowProps 返回 tr 属性
+function rowProps(row: PlayerSummary) {
+  return {
+    style: 'cursor: pointer',
+    onClick: () => openDrawer(row)
+  }
+}
+
 // 打开强制编辑:用该 player 的最新 lead(列表已返回 latest_lead_id)
 function openEdit(row: PlayerSummary) {
   const leadId = (row as any).latest_lead_id
@@ -115,7 +124,7 @@ async function loadDefaultView() {
 
 // 列动态构建
 const dynamicColumns = computed<DataTableColumns<PlayerSummary>>(() => {
-  const cols = viewFields.value.map((f) => ({
+  const cols: DataTableColumns<PlayerSummary> = viewFields.value.map((f) => ({
     title: f.label,
     key: f.code,
     width: f.width || undefined,
@@ -198,12 +207,14 @@ function formatByFormatter(fmt: string, val: any, code: string, row: PlayerSumma
     case 'paid_tag':
       return h(NTag, { size: 'small', type: val ? 'success' : 'default' }, () => val ? '已付' : '未付')
     case 'lead_status_tag':
-      return h(NTag, { size: 'small' }, () => ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[val as string] || String(val)))
+      return h(NTag, { size: 'small' }, () => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[val as string] || String(val)))
     case 'user_list': {
-      // creator_names / claimer_names - 当前 PlayerSummary 只有 ids,显示人数
-      const ids = (row as any)[code] as number[] | undefined
-      if (!ids || ids.length === 0) return '—'
-      return `${ids.length} 人`
+      // creator_names / claimer_names —— 后端给花名数组;老数据只有 id 时退化成"N 人"
+      const list = (row as any)[code] as (string | number)[] | undefined
+      if (!list || list.length === 0) return '—'
+      const names = list.filter(v => typeof v === 'string')
+      if (names.length === list.length) return names.join('、')
+      return `${list.length} 人`
     }
     default:
       return String(val)

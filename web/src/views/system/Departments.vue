@@ -42,7 +42,7 @@ const showForm = ref(false)
 const submitting = ref(false)
 const editing = ref<any>({ id: null, name: '', type: 'group', parent_id: null })
 
-const parentOptions = computed(() => {
+const parentOptions = computed<any[]>(() => {
   const opts = departments.value
     .filter(d => d.id !== editing.value.id && d.type !== 'group')
     .map(d => ({ label: d.name, value: d.id }))
@@ -50,7 +50,15 @@ const parentOptions = computed(() => {
 })
 
 const typeLabel = (t: string) => ({ company: '公司', dept_a: '前端', dept_b: '后端', group: '组' }[t] || t)
-const typeColor = (t: string) => ({ company: 'success', dept_a: 'info', dept_b: 'warning', group: 'default' }[t] || 'default')
+const typeColor = (t: string): 'success' | 'info' | 'warning' | 'default' => {
+  const map: Record<string, 'success' | 'info' | 'warning' | 'default'> = {
+    company: 'success',
+    dept_a: 'info',
+    dept_b: 'warning',
+    group: 'default'
+  }
+  return map[t] || 'default'
+}
 
 const columns: DataTableColumns<Department> = [
   { title: 'ID', key: 'id', width: 60 },

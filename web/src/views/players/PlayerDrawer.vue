@@ -105,7 +105,7 @@
           </n-tab-pane>
 
           <!-- 线索 -->
-          <n-tab-pane name="leads" tab="线索 ({{ detail.leads.length }})">
+          <n-tab-pane name="leads" :tab="'线索 (' + detail.leads.length + ')'">
             <div v-for="l in detail.leads" :key="l.id" class="lead-card">
               <div class="lead-row">
                 <n-tag size="small" :type="leadStatusType(l.status)">{{ leadStatusLabel(l.status) }}</n-tag>
@@ -124,7 +124,7 @@
           </n-tab-pane>
 
           <!-- 订单 -->
-          <n-tab-pane name="orders" tab="订单 ({{ detail.orders.length }})">
+          <n-tab-pane name="orders" :tab="'订单 (' + detail.orders.length + ')'">
             <div v-for="o in detail.orders" :key="o.id" class="order-card">
               <div class="order-row">
                 <span class="mono">#{{ o.id }} · {{ o.order_no }}</span>
@@ -144,7 +144,7 @@
           </n-tab-pane>
 
           <!-- 跟进 -->
-          <n-tab-pane name="follows" tab="跟进 ({{ detail.follow_records.length }})">
+          <n-tab-pane name="follows" :tab="'跟进 (' + detail.follow_records.length + ')'">
             <div v-for="f in detail.follow_records" :key="f.id" class="follow-card">
               <div class="follow-row">
                 <n-tag size="small">{{ f.follow_type }}</n-tag>
@@ -221,7 +221,7 @@ function fmtDateTime(s: string | null) {
 }
 
 const leadStatusType = (s: string) => ({ pending: 'info', claimed: 'success', archived: 'default' }[s] || 'default') as any
-const leadStatusLabel = (s: string) => ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[s] || s)
+const leadStatusLabel = (s: string) => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[s] || s)
 const orderTagType = (s: string) => ({ paid: 'success', refunded: 'warning', pending: 'info', cancelled: 'default' }[s] || 'default') as any
 const orderStatusLabel = (s: string) => ({ paid: '已支付', refunded: '已退款', pending: '待支付', cancelled: '已取消' }[s] || s)
 </script>

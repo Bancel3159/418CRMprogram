@@ -154,7 +154,7 @@ const statusType = computed(() => {
 })
 const statusLabel = computed(() => {
   if (!lead.value) return ''
-  return ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[lead.value.status] || lead.value.status)
+  return ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[lead.value.status] || lead.value.status)
 })
 
 const hasExtension = computed(() => {

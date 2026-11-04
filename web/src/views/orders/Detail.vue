@@ -52,7 +52,7 @@
           <n-card v-if="order.attribution_status === 'pending_attribution'" title="人工绑定 Lead" style="margin-top: 16px; border: 2px solid #f0a020">
             <p style="color: #f0a020">该订单未自动归属,请从下方候选列表中选择一个 Lead 完成绑定,或手动指定 lead ID。</p>
             <n-space vertical>
-              <n-input v-model:value="manualLeadId" placeholder="候选 lead ID,或手动输入" type="number" />
+              <n-input v-model:value="manualLeadId" placeholder="候选 lead ID,或手动输入" />
               <n-button type="primary" :loading="binding" @click="doBind">绑定</n-button>
             </n-space>
 
@@ -93,7 +93,7 @@ const loading = ref(false)
 const binding = ref(false)
 const order = ref<Order>({} as Order)
 const candidates = ref<Lead[]>([])
-const manualLeadId = ref<number | null>(null)
+const manualLeadId = ref<string>('')
 
 const candidateColumns: DataTableColumns<Lead> = [
   { title: 'ID', key: 'id', width: 60 },
@@ -104,7 +104,7 @@ const candidateColumns: DataTableColumns<Lead> = [
   { title: '创建', key: 'created_at', width: 140, render: (r) => formatDate(r.created_at) },
   {
     title: '操作', key: 'actions', width: 80,
-    render: (r) => h(NButton, { size: 'small', type: 'primary', text: true, onClick: () => { manualLeadId.value = r.id } }, () => '选用')
+    render: (r) => h(NButton, { size: 'small', type: 'primary', text: true, onClick: () => { manualLeadId.value = String(r.id) } }, () => '选用')
   }
 ]
 
@@ -115,7 +115,7 @@ async function loadDetail() {
     const resp: any = await orderApi.get(id)
     order.value = resp.data?.order || {}
     candidates.value = resp.data?.candidates || []
-    manualLeadId.value = null
+    manualLeadId.value = ''
   } catch {
     message.error('加载失败')
   } finally {
@@ -130,7 +130,7 @@ async function doBind() {
   }
   binding.value = true
   try {
-    await orderApi.bind(order.value.id, manualLeadId.value)
+    await orderApi.bind(order.value.id, Number(manualLeadId.value))
     message.success('绑定成功')
     loadDetail()
   } catch (e: any) {
@@ -153,7 +153,7 @@ function attributionType(s: string) {
   return ({ auto_attributed: 'success', manual_attributed: 'success', pending_attribution: 'warning' } as any)[s] || 'default'
 }
 function leadStatusLabel(s: string) {
-  return h(NTag, { size: 'small', type: s === 'claimed' ? 'success' : s === 'archived' ? 'default' : 'warning' as any }, () => ({ pending: '公开池', claimed: '已认领', archived: '已归档' } as any)[s] || s)
+  return h(NTag, { size: 'small', type: s === 'claimed' ? 'success' : s === 'archived' ? 'default' : 'warning' as any }, () => ({ pending: '公开池', claimed: '已对接', archived: '已归档' } as any)[s] || s)
 }
 function formatDate(s: string) {
   if (!s) return '-'

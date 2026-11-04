@@ -53,12 +53,32 @@
   --gap-xl: 24px;
 }
 
-html, body, #app {
+/* html/body 必须保持透明 —— webview 画布一旦不透明,box-shadow 就只能画在窗口【内侧】,
+   桌面上看到的还是硬边(像内阴影),窗口边界立不住。
+   画布透明后,#app 内缩露出的那一圈就是真正的"窗口外侧",投影画在这一圈里。
+   ⚠️ 不要给 #app 加 height:100% —— 它是 position:absolute + inset,高度由 inset 决定;
+   加了 height 会让底部多出 14px 被窗口裁掉(底边圆角和投影直接消失)。 */
+html, body {
   height: 100%;
   margin: 0;
   padding: 0;
   font-family: 'Inter', -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: transparent;
+}
+
+#app {
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   background: var(--c-ink-50);
+}
+
+/* 最大化时铺满整屏:取消内缩 / 圆角 / 投影
+   (data-maximized 由 WindowControls 在 isMaximized 变化时写到 <html> 上) */
+html[data-maximized="1"] #app {
+  inset: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* 全局按钮、输入、选择的圆角统一 */

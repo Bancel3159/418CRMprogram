@@ -58,17 +58,27 @@ onMounted(async () => {
 
 <style>
 /* 全局 reset(细节看 styles/global.css 里的设计 token) */
-html, body, #app {
+html, body {
   margin: 0;
   padding: 0;
   height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
-}
-body {
+  /* 画布必须透明,否则投影只能画在窗口内侧 */
   background: transparent;
 }
 #app {
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* 窗口本体透明,#app 内缩 14px,露出的一圈透明区域用来画外投影 */
+  position: absolute;
+  inset: 14px;
+  /* height 不能写 100%:inset 已经把上下边界定死了,
+     再叠 height 会让底边多出 14px 被窗口裁掉(底圆角 + 底部投影会消失) */
+  box-sizing: border-box;
+  height: auto;
   padding-top: 32px;
   background: var(--c-ink-50);
   /* 整窗圆角 —— 与 OS 层 DWMWCP_ROUND 对齐,修复"圆角 + 矩形边角并存"的视觉割裂 */
@@ -78,7 +88,9 @@ body {
   /* 让 #app 成为 fixed 子元素的 containing block,从而 overflow:hidden 能裁剪 WindowControls */
   transform: translateZ(0);
   -webkit-transform: translateZ(0);
-  /* OS 阴影已去掉,改用 CSS box-shadow 制造视觉深度(被 #app 圆角自然裁剪) */
-  box-shadow: 0 8px 28px rgba(37, 99, 235, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
+  /* 外投影:画在内缩出来的透明圈里(圈里透出的是桌面),窗口边界一眼可辨
+     (Windows 10 没有 DWM 圆角/阴影 API,投影只能靠 CSS 画)
+     blur 要控制在 14px 内,否则会被窗口边界裁出一道硬边 */
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.32), 0 1px 3px rgba(15, 23, 42, 0.20);
 }
 </style>

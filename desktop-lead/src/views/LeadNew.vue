@@ -4,7 +4,7 @@
     <div class="page-head">
       <div>
         <div class="page-title">新注册</div>
-        <div class="page-sub">填写注册信息  上传截图  推送给后端</div>
+        <div class="page-sub">填写注册信息 - 上传截图 - 推送到后端</div>
       </div>
       <n-button size="small" quaternary @click="resetForm">清空</n-button>
     </div>
@@ -79,10 +79,10 @@
           />
         </n-form-item>
 
-        <n-form-item label="玩家游戏名字">
+        <n-form-item label="玩家角色名">
           <n-input
             v-model:value="form.player_game_name"
-            placeholder="请输入玩家的游戏昵称"
+            placeholder="请输入玩家的角色名"
           />
         </n-form-item>
 
@@ -105,12 +105,12 @@
           />
         </n-form-item>
 
-        <n-form-item label="token 码">
+        <n-form-item label="Token 码">
           <n-input
             v-model:value="form.token_code"
             type="password"
             show-password-on="click"
-            placeholder="非 discord 渠道可不填(选填)"
+            placeholder="F12进入浏览器控制台或使用插件获取"
           />
         </n-form-item>
 
@@ -126,7 +126,7 @@
 
       <!-- 卡片 4:上传截图 -->
       <section class="card">
-        <div class="card-title">上传截图</div>
+        <div class="card-title">上传截图（鼠标停留在圈内可直接粘贴）</div>
         <div class="upload-area" tabindex="0" ref="uploadAreaRef">
           <n-upload
             v-model:file-list="fileList"
@@ -138,7 +138,7 @@
             @finish="handleUploadFinish"
             @remove="handleUploadRemove"
           >
-            鼠标聚焦后可直接粘贴
+            拖入或点击上传截图
           </n-upload>
         </div>
       </section>
@@ -359,7 +359,7 @@ async function handleSubmit() {
     if (resp.data.rendered_message) {
       steps.value.push(`[3] 广播:${resp.data.rendered_message}`)
     }
-    steps.value.push('[3]  已推送给后端部门')
+    steps.value.push('[3]  已推送到后端部门')
     stepStatus.value = 'finish'
     currentStep.value = 3
 

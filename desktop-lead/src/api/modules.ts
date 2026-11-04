@@ -1,7 +1,8 @@
 import axios, { type AxiosInstance } from 'axios'
+import { API_BASE_URL } from '@/config/api'
 
 const instance: AxiosInstance = axios.create({
-  baseURL: '/api/v1',
+  baseURL: API_BASE_URL,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' }
 })
@@ -42,7 +43,7 @@ export const authApi = {
   me: () => instance.get('/auth/me')
 }
 
-// 游戏/字典/线索（拉新端用到的）
+// 游戏/字典/线索（前端提交用到的）
 export const gameApi = {
   list: () => instance.get('/games', { params: { page: 1, page_size: 100 } })
 }

@@ -26,8 +26,15 @@ const leads = ref<any[]>([])
 const loading = ref(false)
 const pagination = ref({ page: 1, pageSize: 20, itemCount: 0, showSizePicker: true, pageSizes: [10, 20, 50] })
 
-const statusType = (s: string) => ({ pending: 'info', claimed: 'success', archived: 'default' }[s] || 'default')
-const statusLabel = (s: string) => ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[s] || s)
+const statusType = (s: string): 'info' | 'success' | 'default' => {
+  const map: Record<string, 'info' | 'success' | 'default'> = {
+    pending: 'info',
+    claimed: 'success',
+    archived: 'default'
+  }
+  return map[s] || 'default'
+}
+const statusLabel = (s: string) => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[s] || s)
 
 const columns: DataTableColumns<any> = [
   { title: 'ID', key: 'id', width: 60 },

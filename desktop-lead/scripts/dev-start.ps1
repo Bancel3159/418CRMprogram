@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-click dev starter for desktop-lead (CRM 拉新端).
+  One-click dev starter for desktop-lead (CRM 前端提交).
 .NOTES
   - Vite & Tauri exe are started with -WindowStyle Hidden so no console window is visible.
   - crm-desktop-lead.exe has #![windows_subsystem = "windows"] baked in (see main.rs)

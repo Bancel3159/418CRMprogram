@@ -13,16 +13,11 @@
         overflow: hidden;
         background: transparent;
       }
-      /* #app 是 Tauri 透明窗口的内容层,自带 14px 圆角 + 蓝色阴影 + 浅蓝色底,
-         让 OS 看到的窗口边缘略带圆角剪影 + 蓝色调更醒目 */
-      #app {
-        width: 100vw;
-        height: 100vh;
-        border-radius: 14px;
-        overflow: hidden;
-        box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25), 0 8px 28px rgba(37, 99, 235, 0.22);
-        background: #f0f6ff;
-      }
+      /* #app 的样式统一放在 src/App.vue + src/styles/global.css 里维护。
+         ⚠️ 这里不要再写 #app { width:100vw; height:100vh } ——
+         那会让 #app 撑满视口,和 App.vue 里的 position:absolute + inset:14px 冲突:
+         width 胜过 right,卡片右侧会溢出窗口 14px(右边框热区被挤出可视区、
+         关闭按钮被裁掉),宽度方向的内缩和投影全部失效。 */
     </style>
   </head>
   <body>

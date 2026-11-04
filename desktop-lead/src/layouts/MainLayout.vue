@@ -44,12 +44,12 @@ import { useUserStore } from '@/stores/user'
 const router = useRouter()
 const userStore = useUserStore()
 
-// 只显示姓名,不显示用户名(姓名 > 用户名 > 空)
+// 只显示花名,不显示用户名(花名 > 用户名 > 空)
 const displayName = computed(
   () => userStore.userInfo?.real_name || userStore.userInfo?.username || ''
 )
 
-// 点击姓名弹出的菜单:数据看板 / 快捷键设置 / 退出
+// 点击花名弹出的菜单:数据看板 / 快捷键设置 / 退出
 const userMenuOptions = [
   {
     label: '数据看板',
@@ -85,8 +85,8 @@ function onUserMenuSelect(key: string) {
 }
 .header {
   height: 52px;
-  /* 右侧留 ~90px:36×2=72px 控件 + 18px 呼吸距离,让用户名 tag 推到控件左侧,避免水平挤在一起 */
-  padding: 0 90px 0 18px;
+  /* 右侧留 ~126px:36×3=108px 控件 + 18px 呼吸距离,让用户名 tag 推到控件左侧,避免水平挤在一起 */
+  padding: 0 126px 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;

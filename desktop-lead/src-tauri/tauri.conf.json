@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CRM Desktop - 拉新端",
+  "productName": "418前端",
   "version": "0.1.0",
   "identifier": "com.crm.desktop-lead",
   "build": {

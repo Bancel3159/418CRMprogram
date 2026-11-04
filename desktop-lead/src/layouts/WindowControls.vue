@@ -1,16 +1,25 @@
 <template>
   <!-- 顶部 28px 可拖拽条 - 视觉圆角 + 蓝色调,与 #app 顶部圆角对齐 -->
-  <div class="drag-region" data-tauri-drag-region>
+  <div class="drag-region" data-tauri-drag-region="deep">
     <div class="drag-handle">
       <span class="brand-dot"></span>
     </div>
   </div>
 
-  <!-- 右上角窗口控制:最小化 / 关闭 -->
+  <!-- 右上角窗口控制:最小化 / 最大化 / 关闭 -->
   <div class="window-controls">
     <button class="ctrl-btn" title="最小化" @click="onMinimize">
       <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
         <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+      </svg>
+    </button>
+    <button class="ctrl-btn" title="最大化 / 还原" @click="onToggleMaximize">
+      <svg v-if="!isMaximized" width="12" height="12" viewBox="0 0 12 12" fill="none">
+        <rect x="2" y="2" width="8" height="8" stroke="currentColor" stroke-width="1.3" rx="1" />
+      </svg>
+      <svg v-else width="12" height="12" viewBox="0 0 12 12" fill="none">
+        <rect x="2" y="3.5" width="6.5" height="6.5" stroke="currentColor" stroke-width="1.3" rx="1" />
+        <path d="M4 3.5V2.5h6.5V9h-1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
       </svg>
     </button>
     <button class="ctrl-btn close-btn" title="关闭 (Ctrl+` 唤回)" @click="onClose">
@@ -35,30 +44,83 @@
 </template>
 
 <script setup lang="ts">
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { ref, onMounted, onUnmounted } from 'vue'
+import { getCurrentWindow, type Window } from '@tauri-apps/api/window'
 
-const appWindow = getCurrentWindow()
+// @tauri-apps/api/window 里声明了 ResizeDirection 但没 export,这里本地声明一份
+type ResizeDirection = 'East' | 'North' | 'NorthEast' | 'NorthWest' | 'South' | 'SouthEast' | 'SouthWest' | 'West'
+
+// 浏览器里(非 Tauri)没有 __TAURI_INTERNALS__,getCurrentWindow() 会抛错,
+// 必须在模块顶层先判断,否则组件 setup 失败会连带整个页面渲染不出来
+function isTauri(): boolean {
+  return typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__
+}
+
+const appWindow: Window | null = isTauri() ? getCurrentWindow() : null
+const isMaximized = ref(false)
+
+/**
+ * 最大化状态同步两处:
+ * 1. isMaximized —— 控制最大化/还原按钮的图标
+ * 2. <html data-maximized> —— 供 CSS 判断,最大化时取消 #app 的内缩/圆角/投影,铺满整屏
+ */
+function syncMaximized(v: boolean) {
+  isMaximized.value = v
+  document.documentElement.dataset.maximized = v ? '1' : '0'
+}
 
 async function onMinimize() {
+  if (!appWindow) return
   try { await appWindow.minimize() } catch (e) { console.warn(e) }
 }
+
+async function onToggleMaximize() {
+  if (!appWindow) return
+  try {
+    await appWindow.toggleMaximize()
+    syncMaximized(await appWindow.isMaximized())
+  } catch (e) { console.warn(e) }
+}
+
 async function onClose() {
+  if (!appWindow) return
   try { await appWindow.close() } catch (e) { console.warn(e) }
 }
 
 /**
- * 启动原生 resize(invoke Tauri 的 start_resize Rust 端 API)
+ * 启动原生 resize(invoke Tauri 的 start_resize_dragging 命令)
  * direction: 'North' | 'South' | 'East' | 'West' | 'NorthEast' | 'NorthWest' | 'SouthEast' | 'SouthWest'
+ * ⚠️ 方法名是 startResizeDragging,不是 startResize —— 写错会静默失败(TypeError 被 catch 吞掉),
+ *    表现就是"边缘热区完全没反应"
  */
-async function startResize(e: MouseEvent, direction: any) {
+async function startResize(e: MouseEvent, direction: ResizeDirection) {
   e.preventDefault()
+  if (!appWindow) return
   try {
-    // @ts-ignore  startResize 在 Tauri 2 的 Window 类上以类型存在
-    await appWindow.startResize(direction)
+    await appWindow.startResizeDragging(direction)
   } catch (err) {
-    console.warn('[WindowControls] startResize failed:', err)
+    console.warn('[WindowControls] startResizeDragging failed:', err)
   }
 }
+
+// 窗口尺寸变化时同步最大化图标(用户拖边框 / 双击拖拽条也会改变最大化状态)
+let unlisten: (() => void) | null = null
+
+onMounted(async () => {
+  if (!appWindow) return
+  try {
+    syncMaximized(await appWindow.isMaximized())
+    unlisten = await appWindow.onResized(async () => {
+      try { syncMaximized(await appWindow!.isMaximized()) } catch {}
+    })
+  } catch (e) {
+    console.warn('[WindowControls] init failed:', e)
+  }
+})
+
+onUnmounted(() => {
+  if (unlisten) { try { unlisten() } catch {} ; unlisten = null }
+})
 </script>
 
 <style scoped>
@@ -143,10 +205,11 @@ async function startResize(e: MouseEvent, direction: any) {
   -webkit-app-region: no-drag;
   z-index: 9997;
 }
-.resize-top    { top: 0;    left: 6px;   right: 6px;  height: 6px; cursor: ns-resize; }
+/* 上边缘要盖在 drag-region 之上(z-index 9998),否则顶部 6px 永远走拖动、拖不到边 */
+.resize-top    { top: 0;    left: 6px;   right: 6px;  height: 5px; cursor: ns-resize; z-index: 9999; }
 .resize-bottom { bottom: 0; left: 6px;   right: 22px; height: 6px; cursor: ns-resize; }
 .resize-left   { left: 0;   top: 6px;    bottom: 6px; width: 6px;  cursor: ew-resize; }
-.resize-right  { right: 0;  top: 6px;    bottom: 22px;width: 6px;  cursor: ew-resize; }
+.resize-right  { right: 0;  top:  6px;   bottom: 22px;width: 6px;  cursor: ew-resize; }
 
 /* 右下角抓手(可见)+ 三角 grips */
 .resize-grip {

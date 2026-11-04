@@ -4,13 +4,11 @@
       <div>
         <span class="page-title">公开池</span>
         <n-tag type="warning" size="large" style="margin-left: 12px">
-          {{ total }} 条待认领
+          {{ total }} 条注册等待对接
         </n-tag>
       </div>
       <n-space>
-        <n-tag :type="wsStore.connected ? 'success' : 'error'" size="small">
-          {{ wsStore.connected ? '实时推送已连接' : '离线' }}
-        </n-tag>
+        <n-select v-model:value="filterGame" placeholder="游戏" clearable style="width: 190px" :options="gameOptions" @update:value="loadList" />
         <n-button @click="loadList" :loading="loading">刷新</n-button>
       </n-space>
     </div>
@@ -76,17 +74,20 @@ import { useRouter } from 'vue-router'
 import { NCard, NButton, NSpace, NTag, NAlert, NEmpty, useMessage, useNotification } from 'naive-ui'
 import { leadApi } from '@/api/modules'
 import { useWSStore } from '@/stores/ws'
+import { useOptions } from '@/composables/useOptions'
 
 const router = useRouter()
 const message = useMessage()
 const notification = useNotification()
 const wsStore = useWSStore()
+const { gameOptions, loadOptions } = useOptions()
 
 const leads = ref<any[]>([])
 const total = ref(0)
 const loading = ref(false)
 const claimingId = ref<number | null>(null)
 const latestBroadcast = ref<string | null>(null)
+const filterGame = ref<number | null>(null)
 
 function formatTime(t: string) {
   return new Date(t).toLocaleTimeString('zh-CN')
@@ -99,7 +100,9 @@ function viewDetail(id: number) {
 async function loadList() {
   loading.value = true
   try {
-    const resp: any = await leadApi.pool({ page: 1, page_size: 100 })
+    const params: any = { page: 1, page_size: 100 }
+    if (filterGame.value) params.game_id = filterGame.value
+    const resp: any = await leadApi.pool(params)
     leads.value = resp.data.list || []
     total.value = resp.data.total || 0
   } catch {} finally {
@@ -161,6 +164,7 @@ function handleWSMessage(msg: any) {
 watch(() => wsStore.lastMessage, (msg) => handleWSMessage(msg), { deep: true })
 
 onMounted(() => {
+  loadOptions()
   loadList()
 })
 </script>

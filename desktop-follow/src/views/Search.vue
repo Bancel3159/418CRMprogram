@@ -14,8 +14,9 @@
           @keyup.enter="doSearch"
         />
         <n-button type="primary" :loading="loading" @click="doSearch">查询</n-button>
+        <n-select v-model:value="filterGame" placeholder="游戏" clearable style="width: 180px" :options="gameOptions" />
+        <n-select v-model:value="filterChannel" placeholder="渠道" clearable style="width: 140px" :options="channelOptions" />
         <n-tag :bordered="false" type="info" size="small">
-          范围:自己可见的线索(基于 RBAC)
         </n-tag>
       </n-space>
     </n-card>
@@ -38,19 +39,30 @@ import { ref, onMounted, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { NCard, NInput, NButton, NSpace, NTag, NEmpty, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
 import { leadApi } from '@/api/modules'
+import { useOptions } from '@/composables/useOptions'
 
 const router = useRouter()
 const message = useMessage()
 
 const keyword = ref('')
+const filterGame = ref<number | null>(null)
+const filterChannel = ref<string | null>(null)
+const { gameOptions, channelOptions, loadOptions } = useOptions()
 const rows = ref<any[]>([])
 const loading = ref(false)
 const searched = ref(false)
 
 const pagination = ref({ page: 1, pageSize: 20, itemCount: 0 })
 
-const statusType = (s: string) => ({ pending: 'info', claimed: 'success', archived: 'default' }[s] || 'default')
-const statusLabel = (s: string) => ({ pending: '待认领', claimed: '已认领', archived: '已流失' }[s] || s)
+const statusType = (s: string): 'info' | 'success' | 'default' => {
+  const map: Record<string, 'info' | 'success' | 'default'> = {
+    pending: 'info',
+    claimed: 'success',
+    archived: 'default'
+  }
+  return map[s] || 'default'
+}
+const statusLabel = (s: string) => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[s] || s)
 
 const columns: DataTableColumns<any> = [
   { title: 'ID', key: 'id', width: 60 },
@@ -88,6 +100,8 @@ async function doSearch() {
       page_size: pagination.value.pageSize
     }
     if (keyword.value.trim()) params.keyword = keyword.value.trim()
+    if (filterGame.value) params.game_id = filterGame.value
+    if (filterChannel.value) params.channel = filterChannel.value
     const resp: any = await leadApi.list(params)
     rows.value = resp.data.list || []
     pagination.value.itemCount = resp.data.total || 0
@@ -99,6 +113,7 @@ async function doSearch() {
 }
 
 onMounted(() => {
+  loadOptions()
   // 首次进入空查询,展示自己可见的线索(默认 RBAC 范围)
   doSearch()
 })

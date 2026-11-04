@@ -1,11 +1,14 @@
 <template>
   <div class="login-container">
+    <!-- 顶部拖拽条(decorations:false 没有系统标题栏,登录页也要能拖窗口) -->
+    <div class="login-drag-bar" data-tauri-drag-region="deep"></div>
+
     <!-- 顶部品牌 -->
     <div class="brand">
       <div class="brand-mark">418</div>
       <div class="brand-text">
-        <div class="brand-title">CRM 维护客户端</div>
-        <div class="brand-sub">Maintenance Console</div>
+        <div class="brand-title">418 后端玩家跟进</div>
+        <div class="brand-sub">Players Maintenance</div>
       </div>
     </div>
 
@@ -13,7 +16,7 @@
     <div class="login-card">
       <div class="card-head">
         <div class="card-title">欢迎登录</div>
-        <div class="card-sub">后端 · 维护跟进端</div>
+        <div class="card-sub"></div>
       </div>
 
       <n-form :model="form" :rules="rules" size="large" label-placement="top" ref="formRef">
@@ -47,17 +50,10 @@
         </n-button>
       </n-form>
 
-      <div class="hint">
-        <div class="hint-title">测试账号(密码都是 test123)</div>
-        <div class="hint-row"><span>B 部主管</span><code>p14_wangguan</code></div>
-        <div class="hint-row"><span>B 部组长</span><code>p14_ningchuan</code></div>
-        <div class="hint-row"><span>B 部员工</span><code>p14_guoyuan</code></div>
-        <div class="hint-row"><span>管理员</span><code>admin</code></div>
-      </div>
     </div>
 
     <!-- 底部版本 -->
-    <div class="footer">v0.1.0 · 维护端</div>
+    <div class="footer">v0.1.0 · 后端</div>
   </div>
 </template>
 
@@ -98,6 +94,17 @@ async function handleLogin() {
 </script>
 
 <style scoped>
+/* 顶部拖拽条:固定在窗口顶端,空白区域按下即可拖动窗口
+   (右上角窗口控件 z-index 更高,不会挡住按钮) */
+.login-drag-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 9997;
+}
+
 /* 整页:浅蓝渐变(与 lead 端统一) */
 .login-container {
   min-height: 100vh;

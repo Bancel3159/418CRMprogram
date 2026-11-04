@@ -31,7 +31,7 @@
 
     <!-- 付费状态横幅 -->
     <div v-if="lead.is_paid" class="paid-banner">
-      <span class="paid-icon"></span>
+      <span class="paid-icon" aria-hidden="true"></span>
       <span class="paid-text">
         <b>本线索已计入「已付费」</b>
         <small class="muted">
@@ -67,6 +67,12 @@
               </n-tag>
             </n-descriptions-item>
             <n-descriptions-item label="用户名">{{ lead.player_username }}</n-descriptions-item>
+            <n-descriptions-item label="最后跟进">
+              {{ lead.last_follow_at ? formatTime(lead.last_follow_at) : '未跟进过' }}
+            </n-descriptions-item>
+            <n-descriptions-item label="最后活跃">
+              {{ lead.last_player_active_at ? formatTime(lead.last_player_active_at) : '无数据' }}
+            </n-descriptions-item>
           </n-descriptions>
         </n-card>
       </n-gi>
@@ -122,7 +128,65 @@
       </n-gi>
     </n-grid>
 
-    <!-- P11 跟进表单(只有已认领的 lead 可以跟进) -->
+    <!-- 玩家档案(玩家维度聚合 + 充值记录) -->
+    <n-card v-if="playerDetail" title="玩家档案" style="margin-top: 16px">
+      <template #header-extra>
+        <span style="font-size: 12px; color: #6b7280">
+          {{ playerDetail.summary?.game_code || '' }} · {{ playerDetail.summary?.player_id || '' }}
+        </span>
+      </template>
+
+      <n-grid :cols="4" :x-gap="12" style="margin-bottom: 12px">
+        <n-gi>
+          <div class="mini-stat">
+            <div class="mini-label">线索数</div>
+            <div class="mini-value">{{ playerDetail.summary?.lead_count ?? 0 }}</div>
+          </div>
+        </n-gi>
+        <n-gi>
+          <div class="mini-stat">
+            <div class="mini-label">订单数</div>
+            <div class="mini-value">{{ playerDetail.summary?.order_count ?? 0 }}</div>
+          </div>
+        </n-gi>
+        <n-gi>
+          <div class="mini-stat">
+            <div class="mini-label">已付订单</div>
+            <div class="mini-value">{{ playerDetail.summary?.paid_order_count ?? 0 }}</div>
+          </div>
+        </n-gi>
+        <n-gi>
+          <div class="mini-stat">
+            <div class="mini-label">充值总额</div>
+            <div class="mini-value">¥{{ money(playerDetail.summary?.total_order_amount) }}</div>
+          </div>
+        </n-gi>
+      </n-grid>
+
+      <n-table v-if="(playerDetail.orders || []).length > 0" size="small" :bordered="false">
+        <thead>
+          <tr>
+            <th>订单号</th>
+            <th>金额</th>
+            <th>状态</th>
+            <th>下单时间</th>
+            <th>归属</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="o in playerDetail.orders" :key="o.id">
+            <td><code>{{ o.order_no }}</code></td>
+            <td>¥{{ money(o.amount) }}</td>
+            <td>{{ orderStatusLabel(o.status) }}</td>
+            <td>{{ formatTime(o.order_time) }}</td>
+            <td>{{ attributionLabel(o.attribution_status) }}</td>
+          </tr>
+        </tbody>
+      </n-table>
+      <n-empty v-else description="该玩家暂无充值记录" />
+    </n-card>
+
+    <!-- P11 跟进表单(只有已对接的 lead 可以跟进) -->
     <n-card v-if="lead.status === 'claimed'" title="写跟进记录" style="margin-top: 16px">
       <n-form :model="followForm" :rules="followRules" ref="formRef" label-placement="left" label-width="80">
         <n-form-item label="类型" path="follow_type">
@@ -146,7 +210,7 @@
     </n-card>
 
     <!-- P11 跟进历史 -->
-    <n-card title="跟进历史 ({{ followRecords.length }})" style="margin-top: 16px">
+    <n-card :title="'跟进历史 (' + followRecords.length + ')'" style="margin-top: 16px">
       <n-empty v-if="followRecords.length === 0" description="暂无跟进记录" />
       <n-timeline v-else>
         <n-timeline-item
@@ -171,10 +235,10 @@ import { ref, computed, onMounted, onUnmounted, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   NCard, NButton, NSpace, NGrid, NGi, NTag, NDescriptions, NDescriptionsItem,
-  NTimeline, NTimelineItem, NInput, NSelect, NForm, NFormItem, NAlert, NEmpty,
+  NTimeline, NTimelineItem, NInput, NSelect, NForm, NFormItem, NAlert, NEmpty, NTable,
   useMessage
 } from 'naive-ui'
-import { leadApi, followRecordApi, followApi } from '@/api/modules'
+import { leadApi, followRecordApi, followApi, playerApi } from '@/api/modules'
 import { useUserStore } from '@/stores/user'
 import { useWSStore } from '@/stores/ws'
 
@@ -190,6 +254,8 @@ const markActiveLoading = ref(false)
 const followSubmitting = ref(false)
 const formRef = ref<any>(null)
 const followRecords = ref<any[]>([])
+// 玩家维度档案(聚合 + 充值记录)
+const playerDetail = ref<any>(null)
 
 // 跟进表单
 const followForm = reactive({
@@ -222,28 +288,47 @@ const isManager = computed(() => {
   return ['admin', 'a_manager', 'b_manager'].includes(role)
 })
 
-const statusType = computed(() => {
+const statusType = computed((): 'info' | 'success' | 'default' => {
   if (!lead.value) return 'default'
-  return ({ pending: 'info', claimed: 'success', archived: 'default' }[lead.value.status] || 'default')
+  const map: Record<string, 'info' | 'success' | 'default'> = {
+    pending: 'info',
+    claimed: 'success',
+    archived: 'default'
+  }
+  return map[lead.value.status] || 'default'
 })
 const statusLabel = computed(() => {
   if (!lead.value) return ''
-  return ({ pending: '待认领', claimed: '已对接', archived: '已流失' }[lead.value.status] || lead.value.status)
+  const map: Record<string, string> = { pending: '等待对接', claimed: '已对接', archived: '已流失' }
+  return map[lead.value.status] || lead.value.status
 })
 
 const lostReasonLabel = computed(() => {
   const r = lead.value?.lost_reason
   if (!r) return ''
-  return ({
+  const map: Record<string, string> = {
     auto_new_register_timeout: '新注册跟进超时',
     auto_paid_offline: '付费玩家离线超期',
     manual: '手动标记'
-  }[r] || r)
+  }
+  return map[r] || r
 })
 
 function formatTime(t: string | null) {
   if (!t) return '-'
   return new Date(t).toLocaleString('zh-CN')
+}
+
+function money(v: any) {
+  return Number(v || 0).toFixed(2)
+}
+
+function orderStatusLabel(s: string) {
+  return ({ paid: '已支付', refunded: '已退款', pending: '待支付', cancelled: '已取消' }[s] || s)
+}
+
+function attributionLabel(s: string) {
+  return ({ auto_attributed: '自动归属', manual_attributed: '人工归属', pending_attribution: '待归属' }[s] || s)
 }
 
 async function copyToken() {
@@ -366,7 +451,24 @@ async function loadDetail() {
   try {
     const resp: any = await leadApi.get(Number(route.params.id))
     lead.value = resp.data
+    await loadPlayerDetail()
   } catch {}
+}
+
+// 玩家维度档案:聚合 + 充值记录(与 web 端 PlayerDrawer 同一接口)
+async function loadPlayerDetail() {
+  const pid = lead.value?.player_id
+  const gid = lead.value?.game_id
+  if (!pid || !gid) {
+    playerDetail.value = null
+    return
+  }
+  try {
+    const resp: any = await playerApi.detail(pid, gid)
+    playerDetail.value = resp.data
+  } catch {
+    playerDetail.value = null
+  }
 }
 
 async function loadFollowRecords() {
@@ -413,6 +515,23 @@ watch(
   font-size: 13px;
 }
 
+/* 玩家档案统计块 */
+.mini-stat {
+  padding: 8px 12px;
+  background: #f9fafb;
+  border-radius: 8px;
+}
+.mini-label {
+  font-size: 12px;
+  color: #6b7280;
+}
+.mini-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+}
+
 /* 已付费横幅 */
 .paid-banner {
   margin: 12px 0;
@@ -426,7 +545,14 @@ watch(
   font-size: 13px;
   color: #064e3b;
 }
-.paid-icon { font-size: 22px; }
+.paid-icon {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #059669;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.9);
+}
 .paid-text { display: flex; flex-direction: column; gap: 2px; }
 .paid-text b { color: #065f46; font-weight: 700; }
 .muted { color: rgba(6, 78, 59, 0.7); font-size: 11px; }

@@ -3,6 +3,8 @@
     <n-message-provider>
       <n-dialog-provider>
         <n-notification-provider>
+          <!-- 窗口控制(无原生标题栏,自定义窗口栏;全局挂载,登录页也能最小化/最大化/关闭) -->
+          <WindowControls />
           <router-view />
         </n-notification-provider>
       </n-dialog-provider>
@@ -13,6 +15,7 @@
 <script setup lang="ts">
 import { zhCN, dateZhCN, NConfigProvider, NMessageProvider, NDialogProvider, NNotificationProvider } from 'naive-ui'
 import type { GlobalThemeOverrides } from 'naive-ui'
+import WindowControls from '@/layouts/WindowControls.vue'
 
 // 整体蓝色主题(与 lead 端保持一致)
 const themeOverrides: GlobalThemeOverrides = {

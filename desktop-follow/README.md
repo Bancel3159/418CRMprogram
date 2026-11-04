@@ -1,6 +1,8 @@
 # 桌面端开发说明
 
-## desktop-lead（拉新端）
+> 端口说明：2026-10-13 起 Vite 从 517x 迁到 527x（Windows 排除端口范围 5041-5240 吞了 5173-5175）。
+
+## desktop-lead（前端提交）
 
 员工用于提交新线索。
 
@@ -9,7 +11,7 @@
 ```bash
 cd desktop-lead
 pnpm install
-pnpm dev  # http://localhost:5174
+pnpm dev  # http://localhost:5274
 ```
 
 ### Tauri 打包（生产模式）
@@ -31,7 +33,8 @@ cargo tauri build
 
 ### 默认登录
 
-- `a_staff_02 / pass123`（A 部门员工）
+- `p14_beike / test123`（A 部拉新员）
+- `p14_qingtian / test123`（A 部组长）
 
 ---
 
@@ -44,7 +47,7 @@ cargo tauri build
 ```bash
 cd desktop-follow
 pnpm install
-pnpm dev  # http://localhost:5175
+pnpm dev  # http://localhost:5275
 ```
 
 ### Tauri 打包
@@ -57,14 +60,23 @@ cargo tauri build
 
 ### 默认登录
 
-- `b_staff_01 / pass123`（B 部门员工）
-- `b_manager_01 / pass123`（B 部门主管）
+- `p14_guoyuan / test123`（B 部员工）
+- `p14_ningchuan / test123`（B 部组长）
+- `p14_wangguan / test123`（B 部主管）
+- `admin / admin123`（管理员，调试用）
+
+> 登录请求会带 `client: "follow"`，后端按端校验角色（follow 端 = admin + B 部），不匹配直接拒登。
+> A 部账号（`p14_beike` / `p14_qingtian` 等）请去 desktop-lead 提交端登录。
 
 ### 核心功能
 
-1. **公开池实时推送**：WebSocket 监听新线索，进入桌面端弹窗提醒
-2. **抢单 + 自动复制 token**：点击"抢单"瞬间，token 自动写入剪贴板
-3. **玩家详情**：含 13 字段、token 一键复制、流转时间线
+1. **今日待办**：跟进提醒按优先级排序，写完跟进自动标记完成
+2. **公开池实时推送**：WebSocket 监听新线索，进入桌面端弹窗提醒，可按游戏筛选
+3. **抢单 + 自动复制 token**：点击"抢单"瞬间，token 自动写入剪贴板
+4. **我的玩家**：玩家维度列表，列由配置中心的「玩家列表字段配置」决定
+5. **玩家详情**：13 字段 + token 一键复制 + 流转时间线 + 玩家档案（充值记录）+ 写跟进
+6. **维护看板**：认领数 / 待跟进 / 已付费 / 已流失 + 每日趋势
+7. **实时通知**：付费订单、高额订单、玩家重新激活（任务栏闪 + 系统 toast）
 
 ---
 

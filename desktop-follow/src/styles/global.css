@@ -1,4 +1,28 @@
-html, body, #app { height: 100%; margin: 0; padding: 0; font-family: 'Inter', sans-serif; background: #f5f7fa; }
+html, body { height: 100%; margin: 0; padding: 0; font-family: 'Inter', sans-serif; background: transparent; }
+/* 圆角窗口 + 外投影(配合 tauri.conf.json 的 decorations:false + transparent:true)
+   - 窗口本体是透明的,#app 整体内缩 14px,露出的一圈透明区域正好用来画投影
+     (圈里透出桌面,所以投影是真正落在窗口【外侧】的,不是画在内侧的假阴影)
+   - transform 让 #app 成为 fixed 子元素的 containing block,
+     这样 overflow 裁剪才生效(右上角窗口按钮能被裁成圆角) */
+#app {
+  position: absolute;
+  inset: 14px;
+  box-sizing: border-box;
+  background: #f5f7fa;
+  border-radius: 14px;
+  overflow: hidden;
+  transform: translateZ(0);
+  /* 外投影:画在内缩出来的透明圈里,窗口边界一眼可辨
+     blur 要控制在 14px 内,否则会被窗口边界裁出一道硬边 */
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.32), 0 1px 3px rgba(15, 23, 42, 0.20);
+}
+/* 最大化时铺满整屏:取消内缩 / 圆角 / 投影
+   (data-maximized 由 WindowControls 在 isMaximized 变化时写到 <html> 上) */
+html[data-maximized="1"] #app {
+  inset: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .page-title { font-size: 20px; font-weight: 600; }
 .card-section { background: white; border-radius: 8px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }

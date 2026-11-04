@@ -142,14 +142,16 @@ async function loadCounts() {
       medium: pendingList.filter((r: any) => r.priority === 1).length,
       done: doneList.length
     }
-  } catch {}
+  } catch (err: any) {
+    console.error('[todo] 统计加载失败', err && err.message)
+  }
 }
 
 function goFollow(leadId: number) {
   router.push(`/leads/${leadId}`)
 }
 
-const TYPE_LABELS: Record<string, { label: string; tagType: string }> = {
+const TYPE_LABELS: Record<string, { label: string; tagType: 'info' | 'success' | 'warning' | 'error' | 'default' }> = {
   follow_new_register: { label: '新注册跟进', tagType: 'info' },
   follow_paid_daily: { label: '付费每日跟进', tagType: 'success' },
   follow_paid_offline: { label: '付费离线', tagType: 'warning' },
@@ -159,7 +161,7 @@ const TYPE_LABELS: Record<string, { label: string; tagType: string }> = {
 function typeLabel(t: string) {
   return TYPE_LABELS[t]?.label || t
 }
-function typeTagType(t: string) {
+function typeTagType(t: string): 'info' | 'success' | 'warning' | 'error' | 'default' {
   return TYPE_LABELS[t]?.tagType || 'default'
 }
 function priorityClass(p: number, status: string) {

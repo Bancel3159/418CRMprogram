@@ -1,7 +1,8 @@
 import axios, { type AxiosInstance } from 'axios'
+import { API_BASE_URL } from '@/config/api'
 
 const instance: AxiosInstance = axios.create({
-  baseURL: '/api/v1',
+  baseURL: API_BASE_URL,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' }
 })
@@ -57,6 +58,12 @@ export const settingsApi = {
   update: (data: any) => instance.put('/users/me/settings', data)
 }
 
+// 跟进规则配置（任意登录用户可读,admin 可改）
+// 返回: { "follow.new_register_days": "3", "follow.paid_offline_days": "2", ... }
+export const followConfigApi = {
+  get: () => instance.get('/system/configs/follow')
+}
+
 // 玩家（只读，follow 端用于查询页 + 玩家详情时间线）
 export const playerApi = {
   list: (params: any) => instance.get('/players', { params }),
@@ -83,6 +90,27 @@ export const gameApi = {
 export const dictApi = {
   categories: () => instance.get('/dicts/categories'),
   list: (params?: any) => instance.get('/dicts', { params })
+}
+
+// ============ P10 列表视图（字段可配置）============
+// 与 web 端同一个接口：default 视图的 fields 描述列定义
+export type ListViewEntityType = 'player' | 'order'
+
+export interface ListViewField {
+  code: string
+  label: string
+  source: string
+  width: number
+  align?: 'left' | 'center' | 'right'
+  formatter?: string
+  sortable?: boolean
+  visible?: boolean
+}
+
+export const listViewApi = {
+  // 取默认视图（entity_type + is_default=true 合并查询）
+  getDefault: (entity_type: ListViewEntityType) =>
+    instance.get('/list-views', { params: { entity_type, is_default: 'true' } })
 }
 
 // 统计（follow 端看板）

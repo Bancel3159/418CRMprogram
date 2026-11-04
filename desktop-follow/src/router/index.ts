@@ -5,6 +5,10 @@ import { useUserStore } from '@/stores/user'
 // 需求 1:follow 端不开放玩家列表 / 订单数据这种统一的数据视图
 const ALLOWED_PATHS = new Set(['login', 'dashboard', 'todo', 'pool', 'leads', 'lead-detail', 'search'])
 
+// follow 端只允许维护部门(B 部)+ admin 登录
+// 后端 /auth/login 已按 client=follow 校验,这里再兜一层(防止旧 token 直接进)
+const FOLLOW_ROLES = new Set(['admin', 'b_manager', 'b_lead', 'b_staff'])
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -36,6 +40,13 @@ router.beforeEach(async (to) => {
 
   // 已登录:确保 userInfo + 接单状态都拉过
   if (!userStore.userInfo) await userStore.fetchMe()
+
+  // 角色校验:非维护部门账号直接登出
+  if (userStore.userInfo && !FOLLOW_ROLES.has(userStore.userInfo.role)) {
+    userStore.logout()
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+
   if (userStore.acceptOrders === null || (userStore.token && localStorage.getItem('accept_orders') === null)) {
     userStore.fetchSettings()
   }

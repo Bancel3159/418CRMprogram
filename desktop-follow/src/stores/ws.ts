@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
+import { buildWsUrl } from '@/config/api'
 
 export interface WSMessage {
   type: string
@@ -205,9 +206,7 @@ export const useWSStore = defineStore('ws', () => {
     }
 
     connecting.value = true
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const host = location.host
-    const url = `${proto}//${host}/ws?token=${encodeURIComponent(token)}`
+    const url = buildWsUrl('/ws', token)
 
     ws = new WebSocket(url)
 

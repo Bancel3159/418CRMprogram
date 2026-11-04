@@ -1,5 +1,31 @@
 use tauri::Manager;
 
+/// Windows:调用 DWM API 把窗口设为系统级圆角
+///
+/// 背景:
+/// - tauri.conf.json 配了 `decorations:false + transparent:true + shadow:false`,
+///   OS 窗口本身仍是矩形,前端 CSS `border-radius` 只让 webview 内容看着圆,
+///   残留在 OS 层的就是矩形边缘 —— 用户看到"四角还在"。
+/// - Win11 提供 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`,
+///   可让 DWM 在系统层把窗口绘制成圆角矩形。
+#[cfg(target_os = "windows")]
+fn apply_windows_rounded_corners(hwnd: *mut std::ffi::c_void) {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    unsafe {
+        // DWMWA_WINDOW_CORNER_PREFERENCE = 33,DWMWCP_ROUND = 2
+        // windows-sys 0.59 把这俩常量声明成 i32,但 DwmSetWindowAttribute 收 u32,需要手动 cast
+        let attribute: u32 = 33;
+        let preference: u32 = 2;
+        // 返回值忽略:DWM 在不支持的 Win10/旧环境会失败,但窗口仍能用
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            &preference as *const _ as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! 欢迎使用 CRM 维护客户端", name)
@@ -76,7 +102,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init()) // P12 系统通知
         .setup(|app| {
-            let _ = app.get_webview_window("main");
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+
+                // Windows:把 OS 窗口本身设成圆角(DWM API)
+                #[cfg(target_os = "windows")]
+                {
+                    if let Ok(hwnd) = window.hwnd() {
+                        apply_windows_rounded_corners(hwnd.0 as *mut std::ffi::c_void);
+                        log::info!("[window] applied DWMWCP_ROUND to main window");
+                    }
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-click dev starter for desktop-follow (CRM 维护端).
+  One-click dev starter for desktop-follow (CRM 后端).
 .NOTES
   - Vite & Tauri exe are started with -WindowStyle Hidden so no console window is visible.
   - crm-desktop-follow.exe has #![windows_subsystem = "windows"] baked in (see main.rs)

@@ -12,7 +12,8 @@ export const useUserStore = defineStore('user', () => {
   const isLoggedIn = computed(() => !!token.value)
 
   async function login(username: string, password: string) {
-    const resp: any = await authApi.login({ username, password })
+    // client=follow:后端按端校验角色(A 部账号不能登维护端)
+    const resp: any = await authApi.login({ username, password, client: 'follow' })
     token.value = resp.data.access_token
     userInfo.value = resp.data.user
     localStorage.setItem('access_token', resp.data.access_token)

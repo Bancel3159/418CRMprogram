@@ -34,14 +34,14 @@ func (r *Router) followRecordCreate(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(leadID)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
 		return
 	}
 	if !r.canAccessLead(c, &lead) {
-		response.Forbidden(c, "无权限对该线索新增跟进")
+		response.Forbidden(c, "无权限对该注册新增跟进")
 		return
 	}
 
@@ -84,7 +84,7 @@ func (r *Router) followRecordList(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(leadID)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")

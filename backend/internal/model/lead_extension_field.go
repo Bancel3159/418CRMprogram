@@ -26,10 +26,10 @@ func (t FieldType) IsValid() bool {
 	return false
 }
 
-// LeadExtensionField 扩展字段定义(admin 配置,所有用户提交线索时按定义渲染)
+// LeadExtensionField 扩展字段定义(admin 配置,所有用户提交注册时按定义渲染)
 //
 // 设计目的:
-//   - 默认线索表只有 13 个核心字段
+//   - 默认注册表只有 13 个核心字段
 //   - 管理员可在系统管理 → 扩展字段管理 增删改字段
 //   - 字段存到 leads.extension jsonb 中(key = field.code)
 //   - 前端按 enabled 字段动态渲染表单项

@@ -20,7 +20,7 @@ import (
 	"crm-backend/pkg/response"
 )
 
-// CreateLeadReq 创建线索请求（13 字段 + extension + remark）
+// CreateLeadReq 创建注册请求（13 字段 + extension + remark）
 type CreateLeadReq struct {
 	GameID         uint              `json:"game_id" binding:"required"`
 	Channel        string            `json:"channel" binding:"required"`
@@ -38,7 +38,7 @@ type CreateLeadReq struct {
 	Remark         string            `json:"remark"`
 }
 
-// UpdateLeadReq 更新线索请求（部分更新）
+// UpdateLeadReq 更新注册请求（部分更新）
 type UpdateLeadReq struct {
 	PlayerGameName *string         `json:"player_game_name"`
 	Region         *string         `json:"region"`
@@ -122,7 +122,7 @@ func (r *Router) leadList(c *gin.Context) {
 	})
 }
 
-// poolList 公开池（status = pending）
+// poolList 注册对接池（status = pending）
 func (r *Router) poolList(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
@@ -173,7 +173,7 @@ func (r *Router) leadGet(c *gin.Context) {
 	if err := r.DB.Preload("Game").Preload("Creator").Preload("ClaimedByUser").Preload("ReleasedByUser").
 		First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
@@ -182,7 +182,7 @@ func (r *Router) leadGet(c *gin.Context) {
 
 	// 权限检查
 	if !r.canAccessLead(c, &lead) {
-		response.Forbidden(c, "无权限查看该线索")
+		response.Forbidden(c, "无权限查看该注册")
 		return
 	}
 
@@ -201,7 +201,7 @@ func (r *Router) leadGet(c *gin.Context) {
 	response.OK(c, lead)
 }
 
-// leadCreate 提交线索
+// leadCreate 提交注册
 func (r *Router) leadCreate(c *gin.Context) {
 	var req CreateLeadReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -295,7 +295,7 @@ func (r *Router) renderBroadcast(leadID uint) string {
 	var tpls []model.BroadcastTemplate
 	r.DB.Where("enabled = ?", true).Find(&tpls)
 	if len(tpls) == 0 {
-		return fmt.Sprintf("新线索: %s", lead.PlayerUsername)
+		return fmt.Sprintf("新注册: %s", lead.PlayerUsername)
 	}
 
 	tpl := pickRandomTemplate(tpls)
@@ -321,7 +321,7 @@ func stringPtr(s string) *string {
 	return &s
 }
 
-// leadUpdate 更新线索（仅 pending 状态可更新部分字段）
+// leadUpdate 更新注册（仅 pending 状态可更新部分字段）
 func (r *Router) leadUpdate(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -332,7 +332,7 @@ func (r *Router) leadUpdate(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
@@ -341,7 +341,7 @@ func (r *Router) leadUpdate(c *gin.Context) {
 
 	// 权限：创建者 / 认领人 / 可见范围内的组长、主管、admin
 	if !r.canAccessLead(c, &lead) {
-		response.Forbidden(c, "无权修改该线索")
+		response.Forbidden(c, "无权修改该注册")
 		return
 	}
 
@@ -391,7 +391,7 @@ func (r *Router) leadUpdate(c *gin.Context) {
 	response.OK(c, lead)
 }
 
-// leadClaim 认领线索（仅 B 部员工/组长/主管/admin）
+// leadClaim 认领注册（仅 B 部员工/组长/主管/admin）
 func (r *Router) leadClaim(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -420,7 +420,7 @@ func (r *Router) leadClaim(c *gin.Context) {
 	if err := tx.Set("gorm:query_option", "FOR UPDATE").First(&lead, uint(id)).Error; err != nil {
 		tx.Rollback()
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
@@ -429,7 +429,7 @@ func (r *Router) leadClaim(c *gin.Context) {
 
 	if lead.Status != model.LeadStatusPending {
 		tx.Rollback()
-		response.Fail(c, 1, "该线索已被认领或归档")
+		response.Fail(c, 1, "该注册已被认领或归档")
 		return
 	}
 
@@ -455,7 +455,7 @@ func (r *Router) leadClaim(c *gin.Context) {
 		nil, nil,
 		model.JSONB{"claimed_by": userID})
 
-	// WebSocket 广播：从公开池移除
+	// WebSocket 广播：从注册对接池移除
 	if r.WSHub != nil {
 		r.WSHub.BroadcastToChannel("pool:remove", ws.MessageTypeRemove, "lead.claimed", gin.H{
 			"id": lead.ID,
@@ -471,9 +471,9 @@ func (r *Router) leadClaim(c *gin.Context) {
 	})
 }
 
-// leadRelease 释放线索（主管 / 组长 / admin）
+// leadRelease 释放注册（主管 / 组长 / admin）
 //
-// 范围校验用 r.canAccessLead:只能释放自己可见范围内的线索,
+// 范围校验用 r.canAccessLead:只能释放自己可见范围内的注册,
 // 避免跨部门 / 跨级释放别人的玩家。
 func (r *Router) leadRelease(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -494,21 +494,21 @@ func (r *Router) leadRelease(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
 		return
 	}
 
-	// 范围校验:只能操作自己可见范围内的线索
+	// 范围校验:只能操作自己可见范围内的注册
 	if !r.canAccessLead(c, &lead) {
-		response.Forbidden(c, "无权释放该线索")
+		response.Forbidden(c, "无权释放该注册")
 		return
 	}
 
 	if lead.Status != model.LeadStatusClaimed {
-		response.Fail(c, 1, "只能释放已对接的线索")
+		response.Fail(c, 1, "只能释放已对接的注册")
 		return
 	}
 
@@ -523,7 +523,7 @@ func (r *Router) leadRelease(c *gin.Context) {
 		return
 	}
 
-	// WebSocket 广播：新线索进入公开池
+	// WebSocket 广播：新注册进入注册对接池
 	if r.WSHub != nil {
 		var game model.Game
 		r.DB.First(&game, lead.GameID)
@@ -545,7 +545,7 @@ func (r *Router) leadRelease(c *gin.Context) {
 	response.OK(c, lead)
 }
 
-// leadArchive 归档线索（流失/无效）
+// leadArchive 归档注册（流失/无效）
 func (r *Router) leadArchive(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -558,7 +558,7 @@ func (r *Router) leadArchive(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
@@ -581,7 +581,7 @@ func (r *Router) leadArchive(c *gin.Context) {
 		return
 	}
 
-	// 广播：从公开池移除（如果还在 pending 状态被归档）
+	// 广播：从注册对接池移除（如果还在 pending 状态被归档）
 	if lead.Status == model.LeadStatusPending && r.WSHub != nil {
 		r.WSHub.BroadcastToChannel("pool:remove", ws.MessageTypeRemove, "lead.archived", gin.H{
 			"id": lead.ID,
@@ -601,7 +601,7 @@ func (r *Router) leadArchive(c *gin.Context) {
 
 // ========== 权限辅助函数 ==========
 
-// canClaim 是否可认领线索
+// canClaim 是否可认领注册
 func canClaim(role model.Role) bool {
 	switch role {
 	case model.RoleBStaff, model.RoleBLead, model.RoleBManager, model.RoleAdmin:
@@ -610,7 +610,7 @@ func canClaim(role model.Role) bool {
 	return false
 }
 
-// canRelease 是否可释放线索（主管 / 组长 / admin）
+// canRelease 是否可释放注册（主管 / 组长 / admin）
 //
 // 范围校验(能不能操作这条 lead)在 leadRelease 里用 r.canAccessLead 兜底,
 // 避免跨部门 / 跨级释放别人的玩家。
@@ -618,7 +618,7 @@ func canRelease(role model.Role) bool {
 	return role.IsLead()
 }
 
-// leadDelete 删除线索（仅 admin，软删除）
+// leadDelete 删除注册（仅 admin，软删除）
 func (r *Router) leadDelete(c *gin.Context) {
 	role := middleware.GetCurrentRole(c)
 	if role != model.RoleAdmin {
@@ -784,7 +784,7 @@ func (r *Router) leadMarkPaid(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
@@ -833,7 +833,7 @@ func (r *Router) leadUnmarkPaid(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")

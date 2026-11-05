@@ -6,11 +6,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// LeadStatus 线索状态
+// LeadStatus 注册状态
 type LeadStatus string
 
 const (
-	LeadStatusPending  LeadStatus = "pending"  // 公开池（等待对接）
+	LeadStatusPending  LeadStatus = "pending"  // 注册对接池（等待对接）
 	LeadStatusClaimed  LeadStatus = "claimed"  // 已对接
 	LeadStatusArchived LeadStatus = "archived" // 已流失 / 归档
 )
@@ -41,13 +41,13 @@ func (t IsTarget) IsValid() bool {
 	return false
 }
 
-// Lead 线索（拉新记录，13 字段）
+// Lead 注册（拉新记录，13 字段）
 type Lead struct {
 	ID uint `gorm:"primaryKey" json:"id"`
 
 	// ============ 13 个核心字段 ============
 	GameID         uint     `gorm:"not null;index" json:"game_id"`                   // 1. 游戏（FK → game）
-	CreatorID      uint     `gorm:"not null;index" json:"creator_id"`                // 2. 拉新员工（自动取登录者，FK → user）
+	CreatorID      uint     `gorm:"not null;index" json:"creator_id"`                // 2. 前端GS工（自动取登录者，FK → user）
 	Channel        string   `gorm:"size:50;not null" json:"channel"`                 // 3. 渠道（来源）
 	PlayerUsername string   `gorm:"size:200;not null" json:"player_username"`        // 4. 玩家用户名（渠道联系方式）
 	PlayerGameName string   `gorm:"size:100" json:"player_game_name"`                // 5. 玩家游戏名

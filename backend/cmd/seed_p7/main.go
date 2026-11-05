@@ -15,7 +15,7 @@ import (
 //
 // 创建:
 //   - 1 个 webhook 合作方 + 1 个 api 合作方
-//   - 每个游戏 1 个上传模板
+//   - 每个游戏 1 个订单上传模板
 //   - 4-5 条示例订单
 func main() {
 	cfg, err := config.Load()
@@ -90,7 +90,7 @@ func main() {
 		log.Printf("• API 合作方已存在 (id=%d)", apiPartner.ID)
 	}
 
-	// 3. 上传模板(每个游戏一个)
+	// 3. 订单上传模板(每个游戏一个)
 	var games []model.Game
 	db.Find(&games)
 	for _, game := range games {
@@ -118,7 +118,7 @@ func main() {
 					"已取消": "cancelled",
 				},
 				Currency:  "CNY",
-				Remark:    fmt.Sprintf("%s 默认上传模板", game.Name),
+				Remark:    fmt.Sprintf("%s 默认订单上传模板", game.Name),
 				CreatedBy: &admin.ID,
 			}
 			db.Create(&tpl)
@@ -194,7 +194,7 @@ func main() {
 			PartnerID:         &apiPartner.ID,
 			AttributionStatus: model.AttributionPending,
 			MatchedLeadCount:  0,
-			Remark:            "演示数据 - 玩家未提交过线索,待人工绑定",
+			Remark:            "演示数据 - 玩家未提交过注册,待人工绑定",
 			RawPayload:        model.JSONB{"seed": true},
 		},
 	}

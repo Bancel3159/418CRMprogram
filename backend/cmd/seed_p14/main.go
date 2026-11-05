@@ -19,12 +19,12 @@ import (
 
 // seed_p14 全链路种子数据(P14)
 //
-// 目的:现有数据太薄(9 线索 / 30 订单),follow 端复用 web 逻辑时
+// 目的:现有数据太薄(9 注册 / 30 订单),follow 端复用 web 逻辑时
 // 大量边界分支没被覆盖。本脚本造一批贴近真实的全链路数据,
 // 让 follow 端开发时能立刻暴露数据通路问题。
 //
 // 覆盖场景(每个玩家走一条不同的生命周期):
-//   L1 新注册未认领        → 公开池 / 今日待办 follow_new_register
+//   L1 新注册未认领        → 注册对接池 / 今日待办 follow_new_register
 //   L2 已对接未跟进        → 今日待办 follow_new_register
 //   L3 已跟进已付费        → 今日待办 follow_paid_daily
 //   L4 付费玩家即将离线    → 今日待办 follow_paid_offline
@@ -60,7 +60,7 @@ func main() {
 
 	log.Println("🌱 P14 全链路种子数据...")
 
-	// -fixusers:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动线索订单
+	// -fixusers:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动注册订单
 	if hasFlag("-fixusers") {
 		seedUsers(db)
 		log.Println("✓ 用户已修正")
@@ -78,7 +78,7 @@ func main() {
 	// ---- 2. 用户(A 部拉新 / B 部维护) ----
 	aStaff, bStaff, bLeads := seedUsers(db)
 
-	// ---- 3. 玩家 + 线索 + 订单 + 跟进记录(10 条生命周期) ----
+	// ---- 3. 玩家 + 注册 + 订单 + 跟进记录(10 条生命周期) ----
 	players := seedPlayers(db, games, aStaff, bStaff, bLeads)
 
 	// ---- 4. 触发归属(验证修好的 fallback 是否生效) ----
@@ -261,10 +261,10 @@ func hashPassword(pw string) (string, error) {
 //
 // 背景:早期 seed 版本建的是无前缀账号(username=ningchuan / real_name=宁川),
 // 后来改成 p14_ 前缀时旧行没删,DB 里就同时存在两个"宁川"。
-// 登录同名老账号 → JWT 里的 user id 是旧的 → 待办/营收/可见线索全是空的,
+// 登录同名老账号 → JWT 里的 user id 是旧的 → 待办/营收/可见注册全是空的,
 // 极易误判成"功能没数据"。这里把这类残留账号改名并停用。
 //
-// 安全:只处理"没有任何线索引用(认领人 + 创建人)"的账号,避免误伤真实账号。
+// 安全:只处理"没有任何注册引用(认领人 + 创建人)"的账号,避免误伤真实账号。
 func cleanupLegacyDuplicates(db *gorm.DB, defs []seedUserDef) {
 	for _, d := range defs {
 		var dupes []model.User
@@ -277,7 +277,7 @@ func cleanupLegacyDuplicates(db *gorm.DB, defs []seedUserDef) {
 				Where("claimed_by = ? OR creator_id = ?", u.ID, u.ID).
 				Count(&leadCnt)
 			if leadCnt > 0 {
-				log.Printf("  ⚠ 同名账号 %s(%s)仍被 %d 条线索引用,保留不动", u.Username, d.Name, leadCnt)
+				log.Printf("  ⚠ 同名账号 %s(%s)仍被 %d 条注册引用,保留不动", u.Username, d.Name, leadCnt)
 				continue
 			}
 			newName := u.Username + "_legacy"
@@ -294,7 +294,7 @@ func cleanupLegacyDuplicates(db *gorm.DB, defs []seedUserDef) {
 	}
 }
 
-// ==================== 玩家 / 线索 / 订单 ====================
+// ==================== 玩家 / 注册 / 订单 ====================
 
 type seedPlayer struct {
 	PlayerID string
@@ -384,7 +384,7 @@ func seedPlayers(db *gorm.DB, games []seedGame, aStaff, bStaff, bLeads []model.U
 			})
 		}
 	}
-	log.Printf("✓ 线索 %d 条(10 场景 × 3)", len(out))
+	log.Printf("✓ 注册 %d 条(10 场景 × 3)", len(out))
 	return out
 }
 
@@ -643,12 +643,12 @@ func report(db *gorm.DB) {
 
 	fmt.Println()
 	fmt.Println("========== P14 种子汇总 ==========")
-	fmt.Printf("  线索          %d\n", leads)
+	fmt.Printf("  注册          %d\n", leads)
 	fmt.Printf("  订单          %d (已付 %d)\n", orders, paidOrders)
 	fmt.Printf("  已归属        %d (待人工 %d)\n", attributed, orders-attributed)
 	fmt.Printf("  跟进记录      %d\n", follows)
 	fmt.Printf("  提醒          %d\n", rems)
-	fmt.Printf("  流失线索      %d\n", lostCount)
+	fmt.Printf("  流失注册      %d\n", lostCount)
 	fmt.Println("==================================")
 	fmt.Println()
 	fmt.Println("测试账号(密码都是 test123):")

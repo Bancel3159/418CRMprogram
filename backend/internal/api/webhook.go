@@ -178,10 +178,9 @@ func (r *Router) webhookReceive(c *gin.Context) {
 			status = model.OrderStatus(statusStr)
 		}
 
+		// 币种:合作方没传就留空,不默认人民币(金额不限定币种)
 		currency, _ := mapped["currency"].(string)
-		if currency == "" {
-			currency = "CNY"
-		}
+		currency = strings.TrimSpace(currency)
 
 		orderTime := time.Now()
 		if v, ok := mapped["order_time"].(string); ok && v != "" {
@@ -255,10 +254,10 @@ isNew := saved != nil && saved.ID > 0 && saved.CreatedAt.After(time.Now().Add(-5
 			// 排查时看不出是「玩家不在任何 lead 里」还是「命中多条活跃 lead」,
 			// 也不知道是不是 game_id 传错了。补上 player / game / 命中数。
 			level := service.AlertLevelInfo
-			msg := saved.OrderNo + " / ¥" + service.FormatAmountFloat64(saved.Amount) + " / " + string(saved.AttributionStatus)
+			msg := saved.OrderNo + " / " + service.FormatAmountFloat64(saved.Amount) + " / " + string(saved.AttributionStatus)
 			if saved.AttributionStatus == model.AttributionPending {
 				level = service.AlertLevelWarning
-				msg = fmt.Sprintf("%s / ¥%s / 归属失败: player=%s game=%s 命中 lead=%d 条 → 需人工处理",
+				msg = fmt.Sprintf("%s / %s / 归属失败: player=%s game=%s 命中 lead=%d 条 → 需人工处理",
 					saved.OrderNo, service.FormatAmountFloat64(saved.Amount),
 					saved.PlayerID, service.UintToString(uint(saved.GameID)), saved.MatchedLeadCount)
 			}

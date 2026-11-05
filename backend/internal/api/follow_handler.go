@@ -44,14 +44,14 @@ func (r *Router) leadCreateFollow(c *gin.Context) {
 	var lead model.Lead
 	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.NotFound(c, "线索不存在")
+			response.NotFound(c, "注册不存在")
 			return
 		}
 		response.ServerError(c, "查询失败")
 		return
 	}
 	if !r.canAccessLead(c, &lead) {
-		response.Forbidden(c, "无权限跟进该线索")
+		response.Forbidden(c, "无权限跟进该注册")
 		return
 	}
 

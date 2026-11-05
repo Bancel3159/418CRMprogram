@@ -20,7 +20,7 @@ type Client struct {
 	Conn         *websocket.Conn // 连接
 	Send         chan []byte     // 发送队列
 	Hub          *Hub            // 所属 hub
-	AcceptOrders bool            // 是否接单（follow 端公开池广播接收开关；默认 true 即不阻拦）
+	AcceptOrders bool            // 是否接单（follow 端注册对接池广播接收开关；默认 true 即不阻拦）
 	mu           sync.Mutex      // 保护 closed
 	closed       bool            // 是否已关闭
 }

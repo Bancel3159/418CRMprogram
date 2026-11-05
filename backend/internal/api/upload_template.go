@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"crm-backend/internal/middleware"
 	"crm-backend/internal/model"
 	"crm-backend/pkg/response"
 )
@@ -16,6 +18,7 @@ import (
 type CreateUploadTemplateReq struct {
 	Name           string                 `json:"name" binding:"required,min=1,max=100"`
 	GameID         uint                   `json:"game_id" binding:"required"`
+	EntityType     string                 `json:"entity_type"`
 	ColumnMappings map[string]interface{} `json:"column_mappings" binding:"required"`
 	TimeFormat     string                 `json:"time_format"`
 	StatusMapping  map[string]string      `json:"status_mapping"`
@@ -26,19 +29,34 @@ type CreateUploadTemplateReq struct {
 
 // UpdateUploadTemplateReq 更新模板
 type UpdateUploadTemplateReq struct {
-	Name           *string                 `json:"name"`
-	ColumnMappings map[string]interface{}  `json:"column_mappings"`
-	TimeFormat     *string                 `json:"time_format"`
-	StatusMapping  *map[string]string      `json:"status_mapping"`
-	Currency       *string                 `json:"currency"`
-	SampleFileURL  *string                 `json:"sample_file_url"`
-	Remark         *string                 `json:"remark"`
+	Name           *string                `json:"name"`
+	ColumnMappings map[string]interface{} `json:"column_mappings"`
+	TimeFormat     *string                `json:"time_format"`
+	StatusMapping  *map[string]string     `json:"status_mapping"`
+	Currency       *string                `json:"currency"`
+	SampleFileURL  *string                `json:"sample_file_url"`
+	Remark         *string                `json:"remark"`
+}
+
+// UploadTemplateEntity 模板用途
+const (
+	UploadTemplateEntityOrder  = "order"
+	UploadTemplateEntityPlayer = "player"
+)
+
+// normalizeEntityType 归一化 entity_type(空 = order)
+func normalizeEntityType(s string) string {
+	if strings.TrimSpace(s) == UploadTemplateEntityPlayer {
+		return UploadTemplateEntityPlayer
+	}
+	return UploadTemplateEntityOrder
 }
 
 // uploadTemplateList 模板列表
 func (r *Router) uploadTemplateList(c *gin.Context) {
 	gameIDStr := c.Query("game_id")
-	q := r.DB.Model(&model.UploadTemplate{})
+	entityType := normalizeEntityType(c.Query("entity_type"))
+	q := r.DB.Model(&model.UploadTemplate{}).Where("entity_type = ?", entityType)
 	if gameIDStr != "" {
 		if gid, err := strconv.ParseUint(gameIDStr, 10, 64); err == nil {
 			q = q.Where("game_id = ?", uint(gid))
@@ -68,9 +86,9 @@ func (r *Router) uploadTemplateCreate(c *gin.Context) {
 		return
 	}
 
-	// 校验 column_mappings 必含字段
-	required := []string{"order_no", "player_id", "amount", "order_time"}
-	for _, f := range required {
+	// 校验 column_mappings 必含字段(按 entity_type 分组)
+	entityType := normalizeEntityType(req.EntityType)
+	for _, f := range requiredTemplateFields(entityType) {
 		if _, ok := req.ColumnMappings[f]; !ok {
 			response.Fail(c, 1, "column_mappings 缺少必填字段: "+f)
 			return
@@ -81,21 +99,20 @@ func (r *Router) uploadTemplateCreate(c *gin.Context) {
 	if timeFormat == "" {
 		timeFormat = "2006-01-02 15:04:05"
 	}
-	currency := req.Currency
-	if currency == "" {
-		currency = "CNY"
-	}
+	currency := strings.TrimSpace(req.Currency)
 	statusMapping := model.JSONB{}
 	for k, v := range req.StatusMapping {
 		statusMapping[k] = v
 	}
 
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(uint)
+	// ⚠️ 必须用 middleware.GetCurrentUserID:context 里的 key 是 CtxUserID("userID"),
+	// 直接 c.Get("user_id") 永远取不到 → uid=0 → 外键 fk_upload_templates_creator 报错
+	uid := middleware.GetCurrentUserID(c)
 
 	tpl := model.UploadTemplate{
 		Name:           req.Name,
 		GameID:         req.GameID,
+		EntityType:     entityType,
 		ColumnMappings: model.JSONB(req.ColumnMappings),
 		TimeFormat:     timeFormat,
 		StatusMapping:  statusMapping,
@@ -160,8 +177,7 @@ func (r *Router) uploadTemplateUpdate(c *gin.Context) {
 		updates["name"] = *req.Name
 	}
 	if req.ColumnMappings != nil {
-		required := []string{"order_no", "player_id", "amount", "order_time"}
-		for _, f := range required {
+		for _, f := range requiredTemplateFields(tpl.EntityType) {
 			if _, ok := req.ColumnMappings[f]; !ok {
 				response.Fail(c, 1, "column_mappings 缺少必填字段: "+f)
 				return

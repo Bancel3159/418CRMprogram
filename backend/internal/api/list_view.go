@@ -100,7 +100,7 @@ func (r *Router) listViewCreate(c *gin.Context) {
 		return
 	}
 	if !model.ListViewEntityType(req.EntityType).IsValid() {
-		response.Fail(c, 1, "entity_type 必须是 player 或 order")
+		response.Fail(c, 1, "entity_type 必须是 player / follow_player / order")
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
@@ -328,13 +328,15 @@ func (r *Router) listViewSetDefault(c *gin.Context) {
 func (r *Router) listViewAvailableFields(c *gin.Context) {
 	entityType := c.Query("entity_type")
 	if !model.ListViewEntityType(entityType).IsValid() {
-		response.Fail(c, 1, "entity_type 必须是 player 或 order")
+		response.Fail(c, 1, "entity_type 必须是 player / follow_player / order")
 		return
 	}
 	var fields []ListViewAvailableField
 	switch model.ListViewEntityType(entityType) {
 	case model.ListViewEntityPlayer:
 		fields = r.getPlayerFieldPool()
+	case model.ListViewEntityFollowPlayer:
+		fields = r.getFollowPlayerFieldPool()
 	case model.ListViewEntityOrder:
 		fields = r.getOrderFieldPool()
 	}

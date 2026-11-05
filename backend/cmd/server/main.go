@@ -69,6 +69,10 @@ func main() {
 	service.EnsureDefaultConfigs(db)
 	// P12 实时通知默认值
 	service.EnsureRealtimeDefaults(db)
+	// P16 币种注册表默认值(金额展示不再硬编码 ¥ / CNY)
+	if err := service.EnsureDefaultCurrencies(db); err != nil {
+		log.Printf("⚠️ 初始化默认币种失败: %v", err)
+	}
 	followEngine := service.NewFollowReminderEngine(db)
 	followCronExpr := followEngine.ReloadCronExpr()
 	if err := cronRunner.AddGlobalJob("follow_daily_scan", followCronExpr, func() error {

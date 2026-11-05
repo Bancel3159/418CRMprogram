@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -361,9 +362,10 @@ func (r *Router) pullPartnerOrders(ctx context.Context, partner *model.Partner) 
 		}
 		row.Amount, _ = toFloat(pr["amount"])
 		if v, ok := pr["currency"].(string); ok {
-			row.Currency = v
+			row.Currency = strings.TrimSpace(v)
 		} else {
-			row.Currency = "CNY"
+			// 合作方没给币种就留空,不默认人民币(金额不限定币种)
+			row.Currency = ""
 		}
 		if v, ok := pr["status"].(string); ok {
 			row.Status = model.OrderStatus(v)

@@ -1,4 +1,4 @@
-﻿package api
+package api
 
 import (
 	"fmt"
@@ -20,34 +20,38 @@ import (
 // 玩家 = (player_id, game_id) 联合唯一,从 leads 表按这俩字段 GROUP BY 派生。
 // 不建独立 players 表 —— 一切动态聚合,避免数据漂移。
 type PlayerSummary struct {
-	PlayerID       string     `json:"player_id"`
-	GameID         uint       `json:"game_id"`
-	GameCode       string     `json:"game_code,omitempty"`
-	GameName       string     `json:"game_name,omitempty"`
-	LatestLeadID   uint       `json:"latest_lead_id"`   // P13 强制编辑入口用(最新 lead 的 id)
-	LatestUsername string     `json:"latest_username"`
-	LatestCountry  string     `json:"latest_country"`
-	LatestIsTarget string     `json:"latest_is_target"`
-	LatestRegion   string     `json:"latest_region"`   // 最新 lead 的区服
-	LatestChannel  string     `json:"latest_channel"`  // 最新 lead 的渠道
-	LeadStatus     string     `json:"lead_status"`     // 最新 lead 的状态(pending/claimed/archived)
+	PlayerID        string `json:"player_id"`
+	GameID          uint   `json:"game_id"`
+	GameCode        string `json:"game_code,omitempty"`
+	GameName        string `json:"game_name,omitempty"`
+	LatestLeadID    uint   `json:"latest_lead_id"` // P13 强制编辑入口用(最新 lead 的 id)
+	LatestUsername  string `json:"latest_username"`
+	LatestCountry   string `json:"latest_country"`
+	LatestIsTarget  string `json:"latest_is_target"`
+	LatestRegion    string `json:"latest_region"`     // 最新 lead 的区服
+	LatestChannel   string `json:"latest_channel"`    // 最新 lead 的渠道
+	LatestPlayerAge int    `json:"latest_player_age"` // 最新 lead 的玩家年龄(0 = 未填)
+	LeadStatus      string `json:"lead_status"`       // 最新 lead 的状态(pending/claimed/archived)
 
-	LeadCount      int64      `json:"lead_count"`
-	OrderCount     int64      `json:"order_count"`
-	PaidOrderCount int64      `json:"paid_order_count"`
-	TotalOrderAmount float64  `json:"total_order_amount"`
-	IsPaid         bool       `json:"is_paid"` // 该玩家是否有已支付订单
+	LeadCount        int64   `json:"lead_count"`
+	OrderCount       int64   `json:"order_count"`
+	PaidOrderCount   int64   `json:"paid_order_count"`
+	TotalOrderAmount float64 `json:"total_order_amount"`
+	IsPaid           bool    `json:"is_paid"` // 该玩家是否有已支付订单
 
 	FirstLeadAt  *time.Time `json:"first_lead_at"`
 	LastLeadAt   *time.Time `json:"last_lead_at"`
 	LastFollowAt *time.Time `json:"last_follow_at"`
 
 	// 人员相关
-	CreatorIDs    []uint `json:"creator_ids"`
-	ClaimedByIDs  []uint `json:"claimed_by_ids"`
-	LeadIDs       []uint `json:"lead_ids"`
-	CreatorNames  []string `json:"creator_names"`  // 拉新员(花名),P10 动态列 user_list 用
-	ClaimerNames  []string `json:"claimer_names"`  // 认领员(花名)
+	CreatorIDs   []uint   `json:"creator_ids"`
+	ClaimedByIDs []uint   `json:"claimed_by_ids"`
+	LeadIDs      []uint   `json:"lead_ids"`
+	CreatorNames []string `json:"creator_names"` // 前端GS(花名),P10 动态列 user_list 用
+	ClaimerNames []string `json:"claimer_names"` // 后端GS(花名)
+
+	// Currencies 该玩家订单里出现过的币种(去重),前端用币种注册表解析符号
+	Currencies []string `json:"currencies"`
 
 	// 扩展字段最新值(从最新一条 lead 抓)
 	Extension map[string]any `json:"extension,omitempty"`
@@ -123,18 +127,25 @@ func (r *Router) playerList(c *gin.Context) {
 		}
 	}
 
-	// 子查询:有 / 无订单(基于 paid 订单)
-	hasOrders := strings.ToLower(c.Query("has_orders"))
-	if hasOrders == "true" || hasOrders == "false" {
-		sub := r.DB.Model(&model.Order{}).
-			Select("player_id, game_id").
-			Where("status = ?", model.OrderStatusPaid).
-			Where("deleted_at IS NULL")
-		if hasOrders == "true" {
-			base = base.Where("EXISTS (?)", sub).
-				Where("(leads.player_id, leads.game_id) IN (?)", sub)
+	// 子查询:是否付费 / 有无订单(基于 paid 订单)
+	//
+	// is_paid 与 has_orders 同义(是否存在 paid 订单),is_paid 优先。
+	// ⚠️ 必须用**关联**子查询:早先用 uncorrelated EXISTS,导致"无订单"筛选恒为空
+	//    (只要全库有任意一笔 paid 订单,NOT EXISTS 就整体不成立)。
+	paidFilter := strings.ToLower(strings.TrimSpace(c.Query("is_paid")))
+	if paidFilter == "" {
+		paidFilter = strings.ToLower(strings.TrimSpace(c.Query("has_orders")))
+	}
+	if paidFilter == "true" || paidFilter == "false" {
+		paidSub := `SELECT 1 FROM orders o
+			WHERE o.player_id = leads.player_id
+			  AND o.game_id = leads.game_id
+			  AND o.status = 'paid'
+			  AND o.deleted_at IS NULL`
+		if paidFilter == "true" {
+			base = base.Where("EXISTS (" + paidSub + ")")
 		} else {
-			base = base.Where("NOT EXISTS (?)", sub)
+			base = base.Where("NOT EXISTS (" + paidSub + ")")
 		}
 	}
 
@@ -164,22 +175,23 @@ func (r *Router) playerList(c *gin.Context) {
 	// 聚合查询 —— GROUP BY player_id, game_id,取最新 lead 的 username/country/is_target/extension
 	// 用窗口函数取第一条(最新 lead)的信息
 	type rowAgg struct {
-		PlayerID       string
-		GameID         uint
-		LatestLeadID   uint
-		LatestUsername string
-		LatestCountry  string
-		LatestIsTarget string
-		LatestRegion   string
-		LatestChannel  string
-		LeadStatus     string
-		LeadCount      int64
-		FirstLeadAt    time.Time
-		LastLeadAt     time.Time
-		Extension      []byte
-		CreatorIDs     string // array_agg
-		ClaimedByIDs   string // array_agg
-		LeadIDs        string // array_agg
+		PlayerID        string
+		GameID          uint
+		LatestLeadID    uint
+		LatestUsername  string
+		LatestCountry   string
+		LatestIsTarget  string
+		LatestRegion    string
+		LatestChannel   string
+		LatestPlayerAge int
+		LeadStatus      string
+		LeadCount       int64
+		FirstLeadAt     time.Time
+		LastLeadAt      time.Time
+		Extension       []byte
+		CreatorIDs      string // array_agg
+		ClaimedByIDs    string // array_agg
+		LeadIDs         string // array_agg
 	}
 
 	// raw SQL 一次取齐(player 行级聚合)
@@ -207,6 +219,9 @@ func (r *Router) playerList(c *gin.Context) {
 			COALESCE((SELECT channel FROM leads_filtered lf
 			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
 			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_channel,
+			COALESCE((SELECT player_age FROM leads_filtered lf
+			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+			   ORDER BY lf.created_at DESC LIMIT 1), 0) AS latest_player_age,
 			COALESCE((SELECT status FROM leads_filtered lf
 			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
 			   ORDER BY lf.created_at DESC LIMIT 1), '') AS lead_status,
@@ -237,7 +252,7 @@ func (r *Router) playerList(c *gin.Context) {
 		var ra rowAgg
 		if err := rows.Scan(
 			&ra.PlayerID, &ra.GameID, &ra.LatestLeadID, &ra.LatestUsername, &ra.LatestCountry,
-			&ra.LatestIsTarget, &ra.LatestRegion, &ra.LatestChannel, &ra.LeadStatus,
+			&ra.LatestIsTarget, &ra.LatestRegion, &ra.LatestChannel, &ra.LatestPlayerAge, &ra.LeadStatus,
 			&ra.LeadCount, &ra.FirstLeadAt, &ra.LastLeadAt, &ra.Extension,
 			&ra.CreatorIDs, &ra.ClaimedByIDs, &ra.LeadIDs,
 		); err != nil {
@@ -246,17 +261,18 @@ func (r *Router) playerList(c *gin.Context) {
 		}
 
 		p := PlayerSummary{
-			PlayerID:       ra.PlayerID,
-			GameID:         ra.GameID,
-			LatestUsername: ra.LatestUsername,
-			LatestCountry:  ra.LatestCountry,
-			LatestIsTarget: ra.LatestIsTarget,
-			LatestRegion:   ra.LatestRegion,
-			LatestChannel:  ra.LatestChannel,
-			LeadStatus:     ra.LeadStatus,
-			LeadCount:      ra.LeadCount,
-			FirstLeadAt:    &ra.FirstLeadAt,
-			LastLeadAt:     &ra.LastLeadAt,
+			PlayerID:        ra.PlayerID,
+			GameID:          ra.GameID,
+			LatestUsername:  ra.LatestUsername,
+			LatestCountry:   ra.LatestCountry,
+			LatestIsTarget:  ra.LatestIsTarget,
+			LatestRegion:    ra.LatestRegion,
+			LatestChannel:   ra.LatestChannel,
+			LatestPlayerAge: ra.LatestPlayerAge,
+			LeadStatus:      ra.LeadStatus,
+			LeadCount:       ra.LeadCount,
+			FirstLeadAt:     &ra.FirstLeadAt,
+			LastLeadAt:      &ra.LastLeadAt,
 		}
 		if ra.CreatorIDs != "" {
 			p.CreatorIDs = parsePgIntArray(ra.CreatorIDs)
@@ -326,6 +342,9 @@ func (r *Router) playerList(c *gin.Context) {
 	// 人员名字(P10 动态列的 creator_names / claimer_names 用)—— 一次批量查,避免逐行查询
 	r.fillUserNames(players)
 
+	// 币种(一次批量查):玩家可能有多币种订单
+	r.fillPlayerCurrencies(players)
+
 	response.OK(c, gin.H{
 		"list":      players,
 		"total":     total,
@@ -336,7 +355,7 @@ func (r *Router) playerList(c *gin.Context) {
 
 // fillUserNames 批量把 creator_ids / claimed_by_ids 映射成花名
 //
-// P10 的 player 默认视图里有「拉新员 / 认领员」两列(formatter=user_list),
+// P10 的 player 默认视图里有「前端GS / 后端GS」两列(formatter=user_list),
 // 但 PlayerSummary 之前只返回 id,导致列永远显示「—」。这里补上名字数组。
 func (r *Router) fillUserNames(players []PlayerSummary) {
 	idSet := map[uint]bool{}
@@ -385,6 +404,54 @@ func namesOf(nameMap map[uint]string, ids []uint) []string {
 		}
 	}
 	return out
+}
+
+// fillPlayerCurrencies 批量填充玩家订单里出现过的币种
+//
+// 一次查询搞定(元组 IN),避免逐行查订单。
+func (r *Router) fillPlayerCurrencies(players []PlayerSummary) {
+	if len(players) == 0 {
+		return
+	}
+	var sb strings.Builder
+	sb.WriteString("SELECT DISTINCT player_id, game_id, currency FROM orders WHERE deleted_at IS NULL AND (player_id, game_id) IN (")
+	args := make([]interface{}, 0, len(players)*2)
+	for i, p := range players {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		sb.WriteString("(?,?)")
+		args = append(args, p.PlayerID, p.GameID)
+	}
+	sb.WriteString(")")
+
+	type currencyRow struct {
+		PlayerID string
+		GameID   uint
+		Currency string
+	}
+	var rows []currencyRow
+	if err := r.DB.Raw(sb.String(), args...).Scan(&rows).Error; err != nil {
+		return
+	}
+	// key: player_id|game_id → 币种集合
+	grouped := map[string][]string{}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Currency == "" {
+			continue
+		}
+		key := row.PlayerID + "|" + strconv.FormatUint(uint64(row.GameID), 10)
+		if seen[key+"|"+row.Currency] {
+			continue
+		}
+		seen[key+"|"+row.Currency] = true
+		grouped[key] = append(grouped[key], row.Currency)
+	}
+	for i := range players {
+		key := players[i].PlayerID + "|" + strconv.FormatUint(uint64(players[i].GameID), 10)
+		players[i].Currencies = grouped[key]
+	}
 }
 
 // playerDetail 玩家详情(GET /api/v1/players/:player_id/:game_id)
@@ -456,6 +523,16 @@ func (r *Router) playerDetail(c *gin.Context) {
 	if len(leads) > 0 {
 		summary.FirstLeadAt = &leads[len(leads)-1].CreatedAt
 		summary.LastLeadAt = &leads[0].CreatedAt
+		// 头部信息统一取**最新**一条 lead(leads 已按 created_at DESC 排序),
+		// 与玩家列表页(P10 动态列)口径一致
+		latest := leads[0]
+		summary.LatestUsername = latest.PlayerUsername
+		summary.LatestCountry = latest.PlayerCountry
+		summary.LatestIsTarget = string(latest.IsTarget)
+		summary.LatestRegion = latest.Region
+		summary.LatestChannel = latest.Channel
+		summary.LatestPlayerAge = latest.PlayerAge
+		summary.LeadStatus = string(latest.Status)
 	}
 	// paid 订单 / 总金额
 	var paid int64
@@ -468,6 +545,15 @@ func (r *Router) playerDetail(c *gin.Context) {
 	}
 	summary.PaidOrderCount = paid
 	summary.TotalOrderAmount = totalAmt
+	// 币种(去重)—— 前端用币种注册表解析符号
+	currencySeen := map[string]bool{}
+	for _, o := range orders {
+		if o.Currency == "" || currencySeen[o.Currency] {
+			continue
+		}
+		currencySeen[o.Currency] = true
+		summary.Currencies = append(summary.Currencies, o.Currency)
+	}
 	// creator / claimed 集合
 	creatorSet := map[uint]bool{}
 	claimedSet := map[uint]bool{}
@@ -501,10 +587,10 @@ func (r *Router) playerDetail(c *gin.Context) {
 	}
 
 	response.OK(c, gin.H{
-		"summary":         summary,
-		"leads":           leads,
-		"orders":          orders,
-		"follow_records":  followRecords,
+		"summary":        summary,
+		"leads":          leads,
+		"orders":         orders,
+		"follow_records": followRecords,
 	})
 }
 
@@ -552,10 +638,10 @@ func (r *Router) playerKPI(c *gin.Context) {
 	r.DB.Raw("SELECT COUNT(*) FROM (SELECT 1 FROM (?) AS l GROUP BY l.player_id, l.game_id) AS p", todayBase).Scan(&todayNew)
 
 	response.OK(c, gin.H{
-		"total_players":   totalPlayers,
-		"target_players":  targetPlayers,
-		"with_orders":     withOrders,
-		"today_new":       todayNew,
+		"total_players":  totalPlayers,
+		"target_players": targetPlayers,
+		"with_orders":    withOrders,
+		"today_new":      todayNew,
 	})
 }
 

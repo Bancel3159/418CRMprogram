@@ -10,14 +10,16 @@ import (
 type ListViewEntityType string
 
 const (
-	ListViewEntityPlayer ListViewEntityType = "player" // 玩家列表
-	ListViewEntityOrder  ListViewEntityType = "order"  // 订单列表
+	ListViewEntityPlayer ListViewEntityType = "player" // 玩家列表(web 端)
+	ListViewEntityOrder  ListViewEntityType = "order"  // 订单列表(web 端)
+	// ListViewEntityFollowPlayer 维护端(follow)「我的玩家」列表 —— 与 web 端玩家列表分开配置
+	ListViewEntityFollowPlayer ListViewEntityType = "follow_player"
 )
 
 // IsValid 校验 entity_type
 func (e ListViewEntityType) IsValid() bool {
 	switch e {
-	case ListViewEntityPlayer, ListViewEntityOrder:
+	case ListViewEntityPlayer, ListViewEntityOrder, ListViewEntityFollowPlayer:
 		return true
 	}
 	return false

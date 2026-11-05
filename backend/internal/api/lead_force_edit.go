@@ -80,7 +80,7 @@ func (r *Router) forceEditLead(c *gin.Context) {
 	// 取改动前的完整快照(审计用)
 	var before model.Lead
 	if err := r.DB.First(&before, uint(leadID)).Error; err != nil {
-		response.NotFound(c, "线索不存在")
+		response.NotFound(c, "注册不存在")
 		return
 	}
 
@@ -244,7 +244,7 @@ func (r *Router) forceEditLead(c *gin.Context) {
 		model.JSONB{"changed_fields": changed, "force_edit": true},
 	)
 
-	// 广播池变更(如果这条 lead 在公开池,状态/游戏变了要同步刷新)
+	// 广播池变更(如果这条 lead 在注册对接池,状态/游戏变了要同步刷新)
 	if r.WSHub != nil && before.Status == model.LeadStatusPending {
 		r.WSHub.BroadcastToFilteredChannel("pool:broadcast", ws.MessageTypeBroadcast, "lead.updated", gin.H{
 			"id":    after.ID,

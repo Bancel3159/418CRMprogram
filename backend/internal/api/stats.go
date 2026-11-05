@@ -52,8 +52,8 @@ func parseTimeRange(c *gin.Context) TimeRange {
 
 // overviewResp 总览响应
 type overviewResp struct {
-	LeadCount      int64 `json:"lead_count"`       // 总线索数
-	PoolCount      int64 `json:"pool_count"`       // 公开池（等待对接）
+	LeadCount      int64 `json:"lead_count"`       // 总注册数
+	PoolCount      int64 `json:"pool_count"`       // 注册对接池（等待对接）
 	ClaimedCount   int64 `json:"claimed_count"`    // 已对接
 	ArchivedCount  int64 `json:"archived_count"`   // 已流失
 	TodayCount     int64 `json:"today_count"`      // 今日新增
@@ -456,7 +456,7 @@ func (r *Router) statsTopMaintainer(c *gin.Context) {
 	response.OK(c, result)
 }
 
-// ========== 9. 时段分布（按小时，看什么时候线索最多）==========
+// ========== 9. 时段分布（按小时，看什么时候注册最多）==========
 
 type hourlyItem struct {
 	Hour  int   `json:"hour"`

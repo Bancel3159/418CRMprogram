@@ -42,9 +42,9 @@ code, r = req("GET", f"{BASE}/api/v1/partners", headers=H)
 for p in r['data']:
     print(f"  [{p['id']}] {p['code']} / {p['name']} / type={p['type']} enabled={p['enabled']}")
 
-# 3. 上传模板
+# 3. 订单上传模板
 print("\n" + "=" * 50)
-print("3. 上传模板")
+print("3. 订单上传模板")
 print("=" * 50)
 code, r = req("GET", f"{BASE}/api/v1/upload-templates", headers=H)
 for t in r['data']:

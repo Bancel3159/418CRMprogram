@@ -12,10 +12,10 @@ import (
 	"crm-backend/pkg/response"
 )
 
-// ========== A 员工"我的拉新"数据看板(只看到数字,不暴露线索细节) ==========
+// ========== A 员工"我的拉新"数据看板(只看到数字,不暴露注册细节) ==========
 
 // 个人漏斗状态:
-//   - engaged  已对接 = B 部已对接的线索数
+//   - engaged  已对接 = B 部已对接的注册数
 //   - paid     已付费 = 已对接 + (paid_mark OR 订单系统 paid 匹配)
 //   - archived 已流失
 //   - pending  待对接(历史遗留)
@@ -33,7 +33,7 @@ type DetailedPaidBreakup struct {
 	Both    int64 `json:"both"`
 }
 
-// PersonalRankItem 个人在 A 部门拉新员中的排名
+// PersonalRankItem 个人在 A 部门前端GS中的排名
 type PersonalRankItem struct {
 	Position    int   `json:"position"`
 	TotalAStaff int   `json:"total_a_staff"`
@@ -74,7 +74,7 @@ type personalOverview struct {
 	// 全体/选中员工模式下:同时返回该用户信息(供前端展示头像 + 角色 + 部门)
 	User *UserBrief `json:"user,omitempty"`
 
-	// 全体模式下,有多少活跃拉新员(给"全体 4 人"文案用)
+	// 全体模式下,有多少活跃前端GS(给"全体 4 人"文案用)
 	TeamSize int `json:"team_size,omitempty"`
 }
 

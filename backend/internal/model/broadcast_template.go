@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// BroadcastTemplate 广播模板（admin 配置，新线索入库时随机抽取渲染）
+// BroadcastTemplate 广播模板（admin 配置，新注册入库时随机抽取渲染）
 type BroadcastTemplate struct {
 	ID        uint           `gorm:"primaryKey" json:"id"`
 	Name      string         `gorm:"size:100;not null" json:"name"`        // 模板名（管理用）

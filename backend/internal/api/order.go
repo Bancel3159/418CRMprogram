@@ -446,12 +446,17 @@ func (r *Router) orderStats(c *gin.Context) {
 		arpu = totalAmount / float64(paidPlayers)
 	}
 
+	// 统计范围里出现过的币种(前端用币种注册表解析符号)
+	var statCurrencies []string
+	q.Session(&gorm.Session{}).Distinct("currency").Pluck("currency", &statCurrencies)
+
 	overview := gin.H{
 		"total_revenue":   totalAmount,
 		"total_orders":    totalCount,
 		"paid_players":    paidPlayers,
 		"arpu":            arpu,
 		"pending_orders":  pendingCount,
+		"currencies":      statCurrencies,
 	}
 
 	// A/B 业绩分账(已归属订单)

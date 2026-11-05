@@ -13,7 +13,7 @@ Write-Host "`n=== 2. 合作方列表 ===" -ForegroundColor Cyan
 $partners = Invoke-RestMethod -Uri "$base/api/v1/partners" -Headers $hdr -Method GET
 $partners.data | ForEach-Object { Write-Host "  [$($_.id)] $($_.code) / $($_.name) / type=$($_.type)" }
 
-Write-Host "`n=== 3. 上传模板列表 ===" -ForegroundColor Cyan
+Write-Host "`n=== 3. 订单上传模板列表 ===" -ForegroundColor Cyan
 $tpls = Invoke-RestMethod -Uri "$base/api/v1/upload-templates" -Headers $hdr -Method GET
 $tpls.data | ForEach-Object { Write-Host "  [$($_.id)] $($_.name) game_id=$($_.game_id)" }
 

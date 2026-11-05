@@ -70,7 +70,7 @@ type User struct {
 	GroupID      *uint          `gorm:"index" json:"group_id"`     // 组 ID（可选）
 	SuperiorID   *uint          `gorm:"index" json:"superior_id"` // 归属 / 上级（指向另一个用户的 ID）
 	Status       UserStatus     `gorm:"size:20;not null;default:'enabled'" json:"status"`
-	AcceptOrders bool           `gorm:"not null;default:true" json:"accept_orders"` // 是否接单（follow 端公开池广播接收开关）
+	AcceptOrders bool           `gorm:"not null;default:true" json:"accept_orders"` // 是否接单（follow 端注册对接池广播接收开关）
 	LastLoginAt  *time.Time     `json:"last_login_at"`
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`

@@ -69,7 +69,7 @@ func (n *AlertNotifier) PushOrderImported(orderNo string, amount float64, source
 	n.Send(Alert{
 		Level:   level,
 		Title:   "新订单入库",
-		Message: orderNo + " / ¥" + FormatAmountFloat64(amount) + " / " + string(source),
+		Message: orderNo + " / " + FormatAmountFloat64(amount) + " / " + string(source),
 		Link:    "/orders?attribution_status=" + string(attributionStatus),
 	})
 }

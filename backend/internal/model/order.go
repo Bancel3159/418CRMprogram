@@ -29,9 +29,9 @@ func (s OrderStatus) IsValid() bool {
 type OrderSource string
 
 const (
-	OrderSourceManual   OrderSource = "manual"   // 手动上传
-	OrderSourceAPI      OrderSource = "api"      // API 定时拉取
-	OrderSourceWebhook  OrderSource = "webhook"  // Webhook 推送
+	OrderSourceManual  OrderSource = "manual"  // 手动上传
+	OrderSourceAPI     OrderSource = "api"     // API 定时拉取
+	OrderSourceWebhook OrderSource = "webhook" // Webhook 推送
 )
 
 // AttributionStatus 归属状态
@@ -63,15 +63,15 @@ type Order struct {
 	ID uint `gorm:"primaryKey" json:"id"`
 
 	// ============ 核心字段 ============
-	LeadID    *uint      `gorm:"index" json:"lead_id"`                           // 归属 lead (NULL = 待人工)
-	GameID    uint       `gorm:"not null;index" json:"game_id"`                  // 游戏
-	PlayerID  string     `gorm:"size:100;not null;index" json:"player_id"`       // 玩家 ID(归因主键,匹配 lead.player_id)
-	OrderNo   string     `gorm:"size:200;not null;index" json:"order_no"`        // 上游订单号
-	Amount    float64    `gorm:"type:numeric(18,4);not null" json:"amount"`      // 充值金额
-	Currency  string     `gorm:"size:10;not null;default:'CNY'" json:"currency"` // 币种
-	Status    OrderStatus `gorm:"size:20;not null;index" json:"status"`         // 归一化状态
-	OrderTime time.Time  `gorm:"not null;index" json:"order_time"`              // 下单时间(可作时间筛选)
-	PaidAt    *time.Time `gorm:"index" json:"paid_at"`                          // 支付完成时间(为 NULL = 未支付)
+	LeadID    *uint       `gorm:"index" json:"lead_id"`                        // 归属 lead (NULL = 待人工)
+	GameID    uint        `gorm:"not null;index" json:"game_id"`               // 游戏
+	PlayerID  string      `gorm:"size:100;not null;index" json:"player_id"`    // 玩家 ID(归因主键,匹配 lead.player_id)
+	OrderNo   string      `gorm:"size:200;not null;index" json:"order_no"`     // 上游订单号
+	Amount    float64     `gorm:"type:numeric(18,4);not null" json:"amount"`   // 充值金额
+	Currency  string      `gorm:"size:10;not null;default:''" json:"currency"` // 币种(ISO 4217,空 = 未指定,不默认人民币)
+	Status    OrderStatus `gorm:"size:20;not null;index" json:"status"`        // 归一化状态
+	OrderTime time.Time   `gorm:"not null;index" json:"order_time"`            // 下单时间(可作时间筛选)
+	PaidAt    *time.Time  `gorm:"index" json:"paid_at"`                        // 支付完成时间(为 NULL = 未支付)
 
 	// ============ 来源 ============
 	Source    OrderSource `gorm:"size:20;not null;index" json:"source"` // manual/api/webhook
@@ -80,15 +80,15 @@ type Order struct {
 	// ============ 归属 ============
 	AttributionStatus AttributionStatus `gorm:"size:30;not null;default:'pending_attribution';index" json:"attribution_status"`
 	AttributedAt      *time.Time        `json:"attributed_at"`
-	AttributedBy      *uint             `gorm:"index" json:"attributed_by"`             // 人工归属操作人
+	AttributedBy      *uint             `gorm:"index" json:"attributed_by"`                   // 人工归属操作人
 	MatchedLeadCount  int               `gorm:"not null;default:0" json:"matched_lead_count"` // 匹配到的 lead 数(诊断用)
 
 	// ============ 元数据 ============
-	Remark       string `gorm:"type:text" json:"remark"`            // 备注
-	RawPayload   JSONB  `gorm:"type:jsonb" json:"raw_payload"`      // 原始数据备份(全字段)
-	ImportBatch  string `gorm:"size:50;index" json:"import_batch"`  // 上传批次号(便于回滚/追溯)
-	ImportedBy   *uint  `gorm:"index" json:"imported_by"`          // 手动上传人 (manual 时记录)
-	IsFirstCharge bool  `gorm:"not null;default:false" json:"is_first_charge"` // 是否该玩家该游戏首单(进 A 业绩)
+	Remark        string `gorm:"type:text" json:"remark"`                       // 备注
+	RawPayload    JSONB  `gorm:"type:jsonb" json:"raw_payload"`                 // 原始数据备份(全字段)
+	ImportBatch   string `gorm:"size:50;index" json:"import_batch"`             // 上传批次号(便于回滚/追溯)
+	ImportedBy    *uint  `gorm:"index" json:"imported_by"`                      // 手动上传人 (manual 时记录)
+	IsFirstCharge bool   `gorm:"not null;default:false" json:"is_first_charge"` // 是否该玩家该游戏首单(进 A 业绩)
 
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`

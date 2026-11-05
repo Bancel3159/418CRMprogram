@@ -165,22 +165,22 @@ func (r *Router) setupRoutes() {
 				tpls.POST("/render", r.renderTemplate)
 			}
 
-			// ============ P3：线索核心 ============
+			// ============ P3：注册核心 ============
 
 			// 文件上传（所有登录用户）
 			authorized.POST("/upload", r.uploadFiles)
 			authorized.POST("/upload/single", r.uploadSingleFile)
 
-			// 线索管理
+			// 注册管理
 			leads := authorized.Group("/leads")
 			{
-				// 公开池（B 部全员 + admin）
+				// 注册对接池（B 部全员 + admin）
 				leads.GET("/pool", middleware.RequireRole(
 					model.RoleAdmin,
 					model.RoleBManager, model.RoleBLead, model.RoleBStaff,
 				), r.poolList)
 
-				// 线索列表 / 创建 / 详情
+				// 注册列表 / 创建 / 详情
 				leads.GET("", r.leadList)
 				leads.POST("", r.leadCreate)
 				leads.GET("/:id", r.leadGet)
@@ -212,6 +212,9 @@ func (r *Router) setupRoutes() {
 				players.GET("/:player_id/:game_id", r.playerDetail)
 				// P12 玩家活跃时间更新(手动 / 合作方 / webhook 携带)
 				players.POST("/:player_id/active", r.playerActiveUpdate)
+				// P16 玩家上传导入(admin)
+				players.POST("/import/preview", middleware.RequireAdmin(), r.playerImportPreview)
+				players.POST("/import", middleware.RequireAdmin(), r.playerImport)
 			}
 
 			// ============ P6：报表 / 看板 ============
@@ -271,12 +274,24 @@ func (r *Router) setupRoutes() {
 
 			// ============ P7：订单数据接入 ============
 
-			// 上传模板（admin）
+			// 币种注册表(任何登录用户可读,admin 可维护)
+			authorized.GET("/currencies", r.currencyList)
+			currencies := authorized.Group("/currencies")
+			currencies.Use(middleware.RequireAdmin())
+			{
+				currencies.POST("", r.currencyCreate)
+				currencies.PUT("/:code", r.currencyUpdate)
+				currencies.DELETE("/:code", r.currencyDelete)
+			}
+
+			// 上传模板（admin）—— order / player 两种
 			tpls2 := authorized.Group("/upload-templates")
 			tpls2.Use(middleware.RequireAdmin())
 			{
 				tpls2.GET("", r.uploadTemplateList)
 				tpls2.POST("", r.uploadTemplateCreate)
+				tpls2.GET("/system-fields", r.uploadTemplateSystemFields)
+				tpls2.POST("/inspect-header", r.uploadTemplateInspectHeader)
 				tpls2.GET("/:id", r.uploadTemplateGet)
 				tpls2.PUT("/:id", r.uploadTemplateUpdate)
 				tpls2.DELETE("/:id", r.uploadTemplateDelete)

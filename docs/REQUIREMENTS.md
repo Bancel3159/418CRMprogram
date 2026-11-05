@@ -26,7 +26,7 @@
 | **admin** | 超级管理员，所有权限 | ✅ 全公司 | ❌ | ❌ |
 | **A 部门主管** | A 部门全量数据 + 看板 | ✅ A 部门 | ❌ | ❌ |
 | **A 部门组长** | 本组数据 + 看板 | ✅ A 部门（限定本组） | ❌ | ❌ |
-| **A 部门员工** | 仅本人提交的线索 | ❌ | ✅ | ❌ |
+| **A 部门员工** | 仅本人提交的注册 | ❌ | ✅ | ❌ |
 | **B 部门主管** | B 部门全量数据 + 看板（你） | ✅ B 部门 | ❌ | ❌ |
 | **B 部门组长** | 本组数据 + 看板 | ✅ B 部门（限定本组） | ❌ | ✅ |
 | **B 部门员工** | 仅本人维护的玩家 | ❌ | ❌ | ✅ |
@@ -93,12 +93,12 @@
 | remark | text | 备注 |
 | created_at | datetime | |
 
-### 5.4 `lead`（线索 / 拉新记录，13 字段）
+### 5.4 `lead`（注册 / 拉新记录，13 字段）
 
 | # | 字段 | 类型 | 说明 |
 |---|------|------|------|
 | 1 | game_id | FK → game | 游戏（下拉选） |
-| 2 | creator_id | FK → user | 拉新员工（**自动取登录者**） |
+| 2 | creator_id | FK → user | 前端GS工（**自动取登录者**） |
 | 3 | channel | string | 来源渠道（字典） |
 | 4 | player_username | string | 玩家用户名（WhatsApp / Discord / Instagram 等渠道账号） |
 | 5 | player_game_name | string | 玩家游戏名 |
@@ -116,7 +116,7 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | id | bigint PK | |
-| status | enum | **pending（公开池）/ claimed（已对接）/ archived（已流失）** |
+| status | enum | **pending（注册对接池）/ claimed（已对接）/ archived（已流失）** |
 | claimed_by | FK → user | 认领人（B 部员工） |
 | claimed_at | datetime | 认领时间 |
 | released_by | FK → user | 释放人（主管/admin），archived 时记录 |
@@ -216,21 +216,21 @@ admin 在 Web 端配置公式，系统按公式实时计算每个员工的业绩
 
 ## 6. 核心业务流程
 
-### 6.1 拉新 → 公开池 → 认领
+### 6.1 拉新 → 注册对接池 → 认领
 
 ```
 A 部员工（desktop-lead）登录
    │
-   ▼ 填写 13 字段线索表单（含上传截图、token 码）
+   ▼ 填写 13 字段注册表单（含上传截图、token 码）
 [Submit Lead]
    │
    ├──► 写入 lead 表（status = pending）
    ├──► 随机抽取一条广播模板 → 渲染（含 token 码占位符）
    ├──► WebSocket 广播 → B 部全员桌面端 B
    │
-公开池（status = pending 的全部 lead）
+注册对接池（status = pending 的全部 lead）
    │
-   ▼ B 部员工在桌面端 B 看到新线索提醒（含 token 码）
+   ▼ B 部员工在桌面端 B 看到新注册提醒（含 token 码）
    │
    ▼ 抢单（POST /api/v1/leads/{id}/claim）
    │
@@ -238,7 +238,7 @@ A 部员工（desktop-lead）登录
    │    ├── status: pending → claimed
    │    ├── claimed_by: 当前 B 员工
    │    ├── claimed_at: 当前时间
-   │    ├── WebSocket 广播 → 公开池所有其他订阅者移除该线索
+   │    ├── WebSocket 广播 → 注册对接池所有其他订阅者移除该注册
    │    └── 响应体返回完整 token_code 字段
    │
    ▼ 桌面端 B 前端处理响应：
@@ -248,9 +248,9 @@ A 部员工（desktop-lead）登录
 玩家绑定到 B 员工，进入维护阶段（B 员工可立即登录 Discord 账号维护新玩家）
 ```
 
-**公开池规则**：
-- 新线索提交 → 立刻广播（含 token 码渲染）
-- 认领后从公开池消失
+**注册对接池规则**：
+- 新注册提交 → 立刻广播（含 token 码渲染）
+- 认领后从注册对接池消失
 - 不认领则一直在
 - 没有过期时间
 
@@ -304,9 +304,9 @@ A 部员工（desktop-lead）登录
 
 | 频道 | 订阅者 | 事件 |
 |------|--------|------|
-| `pool:broadcast` | B 部全员 | 新线索进入公开池 |
-| `pool:remove` | B 部全员 | 线索被认领，需从本地列表移除 |
-| `lead:update:{lead_id}` | 线索相关人 | 状态更新 |
+| `pool:broadcast` | B 部全员 | 新注册进入注册对接池 |
+| `pool:remove` | B 部全员 | 注册被认领，需从本地列表移除 |
+| `lead:update:{lead_id}` | 注册相关人 | 状态更新 |
 | `user:{user_id}` | 某用户 | 个人通知 |
 
 ### 8.2 协议
@@ -326,7 +326,7 @@ A 部员工（desktop-lead）登录
 
 ### 8.3 广播模板（`broadcast_template` 表）
 
-admin 可配置**多条模板**，新线索提交时**随机抽取一条**渲染后推送（避免重复感）。
+admin 可配置**多条模板**，新注册提交时**随机抽取一条**渲染后推送（避免重复感）。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -366,7 +366,7 @@ admin 可配置**多条模板**，新线索提交时**随机抽取一条**渲染
 ├── departments/           部门管理（admin）
 ├── games/                 游戏管理
 ├── dicts/                 字典
-├── leads/                 线索 CRUD、公开池、认领、释放
+├── leads/                 注册 CRUD、注册对接池、认领、释放
 ├── payment-sources/       充值数据源配置
 ├── orders/                充值订单（P7 实施）
 ├── stats/                 看板指标（拉新数、付费率、充值、ARPU 等）
@@ -386,7 +386,7 @@ admin 可配置**多条模板**，新线索提交时**随机抽取一条**渲染
 | 每个员工的维护玩家数 + 充值金额 | 一对一透明 |
 | 各游戏充值贡献 | TWD 占多少、其他游戏占多少 |
 | ARPU（人均充值） | 维护质量 |
-| 公开池等待对接数 | B 部活跃度 |
+| 注册对接池等待对接数 | B 部活跃度 |
 | A → B 转化漏斗 | 拉新 → 充值 |
 | 跟进次数 / 玩家活跃度 | 长期维护 |
 
@@ -440,9 +440,9 @@ admin 可配置**多条模板**，新线索提交时**随机抽取一条**渲染
 | **P0 基础** | Go 后端骨架 + Docker Compose（PG/Redis/MinIO）+ 配置 + 迁移工具 |
 | **P1 鉴权** | User/Department 表 + JWT + Turnstile + RBAC 中间件 |
 | **P2 基础数据** | Game / Dict / BroadcastTemplate CRUD |
-| **P3 线索核心** | Lead 表 + 13 字段 + 公开池 + 认领 + WebSocket + 广播模板 |
+| **P3 注册核心** | Lead 表 + 13 字段 + 注册对接池 + 认领 + WebSocket + 广播模板 |
 | **P4 Web 端** | 登录 + 主布局 + Lead 管理 + 看板 + 系统管理 + 广播模板配置 |
-| **P5 Tauri 桌面端** | desktop-lead（录入线索）+ desktop-follow（抢单 + 维护） |
+| **P5 Tauri 桌面端** | desktop-lead（录入注册）+ desktop-follow（抢单 + 维护） |
 | **P6 报表** | 看板数据接口（原子指标）+ 各部门看板 |
 | **P7 充值** | Order 表 + 数据源接入 + 玩家匹配 + 指标聚合 |
 | **P8 业绩公式**（v2） | admin 配置业绩公式 + 实时计算 |

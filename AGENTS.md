@@ -7,7 +7,7 @@
 
 ## 0. 项目一句话
 
-企业 CRM / 数据中台。**三端协同**:web 后台(主管/组长/管理员)+ desktop-lead(拉新员录入线索)+ desktop-follow(维护员跟进)。Go + GORM + PostgreSQL 后端,Tauri 2.x + Vue 3 + Naive UI 前端。
+企业 CRM / 数据中台。**三端协同**:web 后台(主管/组长/管理员)+ desktop-lead(前端GS录入注册)+ desktop-follow(维护员跟进)。Go + GORM + PostgreSQL 后端,Tauri 2.x + Vue 3 + Naive UI 前端。
 
 ---
 
@@ -61,7 +61,7 @@ E:\MyProject\418CRMprogram\
 │   │   ├── router/index.ts    # 路由表 + 旧路径重定向
 │   │   ├── layouts/MainLayout.vue
 │   │   ├── views/system/      # 系统管理页面
-│   │   ├── views/leads/       # 线索管理
+│   │   ├── views/leads/       # 注册管理
 │   │   └── styles/            # design tokens
 │   ├── scripts/dev-start.ps1  # hidden 窗口启 Vite :5273
 │   └── scripts/dev-stop.ps1
@@ -146,7 +146,7 @@ E:\MyProject\418CRMprogram\
 | 账号 | 密码 | 角色 | 层级 |
 |------|------|------|------|
 | admin | admin123 | 管理员 | 跨全部 |
-| beike | test123 | A 部拉新员(a_lead) | 直属下属:晴天/饼干 |
+| beike | test123 | A 部前端GS(a_lead) | 直属下属:晴天/饼干 |
 | xingdong | test123 | A 部主管(a_manager) | 兴东 ← 贝壳 |
 | qingtian / qingdou | test123 | A 部员工(a_staff) | 兴东 → 晴天 → 贝壳 |
 | **p14_wangguan** | test123 | B 部主管(b_manager) | 小关 → 宁川 → 果圆 |
@@ -156,6 +156,7 @@ E:\MyProject\418CRMprogram\
 
 > P14 账号由 `backend/cmd/seed_p14` 生成(`go run ./cmd/seed_p14/`)。**按端登录**要带 `client`:`follow` / `lead` / `web`,角色不匹配直接拒登。
 > ⚠️ 历史遗留的同名账号(`ningchuan_legacy` / `xigndongg_legacy`)**已停用**,登不进去 —— 见 7.14。
+> ⚠️ **web 端(client=web)自 2026-11-04 起只有 admin 能登**,主管 / 组长 / 员工一律拒登 —— 见 6.17.1。
 
 **演示游戏**:`TWD` / `GGW` / `TEST`(TEST 配了 webhook partner,带 HMAC)。
 
@@ -189,11 +190,11 @@ E:\MyProject\418CRMprogram\
 ### 6.4 菜单重组(单页面 + tabs)
 
 - **配置中心** = 单页 `ConfigCenter.vue`,tabs 嵌入 `Dicts` + `ExtensionFields`
-- **游戏管理** = 单页 `GamesCenter.vue`,tabs:游戏列表 + 上传模板(原 `合作方管理` tab 删了)
+- **游戏管理** = 单页 `GamesCenter.vue`,tabs:游戏列表 + 订单上传模板(原 `合作方管理` tab 删了)
 - **游戏列表** `Games.vue` 内嵌「数据回传」(webhook / API 拉取)分组,sheet 全展开
 - 人设库:已删除(2025-10-02)—— DB `personas` 表也 DROP 了
 - 合作方管理:完全内联到 Game CRUD,`Partners.vue` + `partnerApi` 删除
-- 广播模板:从独立菜单移到 `公开池(Pool.vue)` 的 tabs 里,admin 可见
+- 广播模板:从独立菜单移到 `注册对接池(Pool.vue)` 的 tabs 里,admin 可见
 - 文件:`web/src/router/index.ts`、`web/src/layouts/MainLayout.vue`、`web/src/views/system/*.vue`、`web/src/views/leads/Pool.vue`
 
 ### 6.5 合作方内联到 Game
@@ -247,22 +248,22 @@ E:\MyProject\418CRMprogram\
 
 - `web/src/views/system/Personas.vue`(人设库)
 - `web/src/views/system/Partners.vue`(合作方)
-- `web/src/views/leads/List.vue`(线索管理改 LeadsCenter + Pool Panel)
+- `web/src/views/leads/List.vue`(注册管理改 LeadsCenter + Pool Panel)
 - `web/src/views/leads/Pool.vue`(同上)
 - `backend/internal/api/persona.go`
 - `backend/internal/model/persona.go`
 - DB `personas` 表(DROP TABLE)
 
-### 6.9 线索管理 = 三 tabs 单页
+### 6.9 注册管理 = 三 tabs 单页
 
 ```
 /leads                  → LeadsCenter.vue (三 tabs 外框)
-├── tab1 线索列表         → ListPanel.vue   (原 List.vue 抽离)
-├── tab2 线索池           → PoolPanel.vue   (原 Pool.vue「线索池」tab 抽离)
+├── tab1 注册列表         → ListPanel.vue   (原 List.vue 抽离)
+├── tab2 注册对接池           → PoolPanel.vue   (原 Pool.vue「注册对接池」tab 抽离)
 └── tab3 广播模板         → BroadcastPanel.vue (复用 BroadcastTemplates.vue,admin only)
 
 旧链接 /pool → 重定向 /leads?tab=pool
-菜单里「公开池」独立菜单项已去掉
+菜单里「注册对接池」独立菜单项已去掉
 ```
 
 ### 6.10 列表字段可配置(P10 多维表视图机制)
@@ -288,6 +289,8 @@ E:\MyProject\418CRMprogram\
 - 字段池覆盖:
   - player:lead_basic(9) + lead_aggregation(3) + lead_time(2) + follow_record(4) + order_summary(5) + extension.*(动态)
   - order:order_core(11) + order_time(4) + lead_joined(7) + order_meta(4) + raw_payload.*(动态)
+  - follow_player:维护端「我的玩家」独立配置,见 6.17.2
+- ⚠️ **列表列头用「已保存视图里的 label」,不是代码字段池的默认名** —— 改代码里的默认名不会自动生效,要在配置中心点「对齐默认显示名」,见 6.17.3
 
 ### 6.11 follow 端实时通知(P12 订单 / 玩家激活)
 
@@ -353,7 +356,7 @@ E:\MyProject\418CRMprogram\
 
 ### 6.13 玩家全字段强制编辑(P13 玩家流转 / 数据调整)
 
-需求:后期要流转玩家或调整数据时,需要能改**所有字段**,包括常规业务流程不允许动的那些(改游戏、改拉新员、改维护员、改状态机、改付费标记、改流失状态)。
+需求:后期要流转玩家或调整数据时,需要能改**所有字段**,包括常规业务流程不允许动的那些(改游戏、改前端GS、改维护员、改状态机、改付费标记、改流失状态)。
 
 **核心决策**
 - **入口**:web 端玩家列表新增「操作」列(固定右侧),仅 admin 可见(`userStore.isAdmin`)
@@ -378,14 +381,14 @@ E:\MyProject\418CRMprogram\
 
 ### 6.14 P14 全链路种子 + 数据通路修复
 
-**背景**:原数据太薄(9 线索 / 30 订单),follow 端准备复用 web 端逻辑时,大量边界分支没被覆盖 —— 每改一个字段就得手工造数据,效率极低。
+**背景**:原数据太薄(9 注册 / 30 订单),follow 端准备复用 web 端逻辑时,大量边界分支没被覆盖 —— 每改一个字段就得手工造数据,效率极低。
 
 **新增 `backend/cmd/seed_p14/main.go`**
-- 10 个场景 × 3 个玩家 = 30 线索,覆盖完整生命周期:
+- 10 个场景 × 3 个玩家 = 30 注册,覆盖完整生命周期:
   L1 新注册未认领 / L2 已对接未跟进 / L3 已跟进已付费 / L4 付费即将离线 /
   L5 付费已离线流失 / L6 流失后重新激活 / **L7 已归档 + 历史订单** /
   L8 多渠道多区服 / L9 扩展字段有值 / L10 超长文本特殊字符
-- 产出:6 游戏 / 30 线索 / 55 订单 / 27 跟进 / 27 提醒 / 12 流失
+- 产出:6 游戏 / 30 注册 / 55 订单 / 27 跟进 / 27 提醒 / 12 流失
 - 账号密码统一 `test123`:`p14_wangguan`(B 主管) / `p14_ningchuan`(B 组长) / `p14_guoyuan`(B 员工);A 部 `p14_xingdong` / `p14_qingtian` / `p14_beike`
 - 用法:`go run ./cmd/seed_p14/`(追加) / `go run ./cmd/seed_p14/ -clean`(先清 P14- 前缀数据再生成) / `go run ./cmd/seed_p14/ -fixusers`(只修用户:补上级 + 清理同名遗留账号)
 - 所有 player_id 带 `P14-` 前缀 —— 方便精准清理,不会误删真实数据
@@ -395,10 +398,10 @@ E:\MyProject\418CRMprogram\
 
 1. **归档 lead 的历史订单永久悬空**(`internal/service/attribution.go`)
    - 原逻辑只匹配 `status IN (pending, claimed)`,lead 一旦归档,该玩家所有订单再也绑不上去
-   - 后果:收入算不进线索、玩家页订单数显示 0。`VITE_PLAYER_001` 有 12 笔订单全是孤儿
-   - 修:两段式匹配 —— 先试活跃线索,0 命中再退到 `archived`(`Order("id DESC").Limit(1)` 取最新一条)
+   - 后果:收入算不进注册、玩家页订单数显示 0。`VITE_PLAYER_001` 有 12 笔订单全是孤儿
+   - 修:两段式匹配 —— 先试活跃注册,0 命中再退到 `archived`(`Order("id DESC").Limit(1)` 取最新一条)
    - 效果:P14 种子 55 笔订单**全部归属,待人工 0**
-   - ⚠️ 多条活跃线索命中时仍是 `pending`(历史行为,人工介入),只有 fallback 到 archived 才自动归属
+   - ⚠️ 多条活跃注册命中时仍是 `pending`(历史行为,人工介入),只有 fallback 到 archived 才自动归属
 
 2. **webhook 归属失败告警信息量不足**(`internal/api/webhook.go`)
    - 原来只有 `pending_attribution` 三个字,看不出是「玩家不在任何 lead 里」还是「命中多条」,也不知道 game_id 是不是传错
@@ -461,7 +464,7 @@ ew WebSocket() + 主动 send({type:'subscribe'})
   | `visibleLeadScope(c)` | 给 orders 等派生表用的"可见 lead"子查询 |
 - `orderStats` / `orderList` **补 RBAC**(修复前 b_staff 能看到**全公司营收 + A/B 分账**)
   - 未归属(`lead_id IS NULL`)的订单只有 admin 看得见
-- `leadRelease` 放开给组长(`canRelease` 改 `IsLead()`)+ 补范围校验(修复前 B 部主管能释放 A 部员工的线索)
+- `leadRelease` 放开给组长(`canRelease` 改 `IsLead()`)+ 补范围校验(修复前 B 部主管能释放 A 部员工的注册)
 - `leadArchive` / `leadUpdate` 改用 `canAccessLead`
 - `stats/follow/mine` 加业绩字段:`total_revenue` / `paid_order_count` / `revenue_players` / `arpu` + `revenue_trend`
   - 范围天然锁在 `claimed_by = me`,follow 端营收卡直接用它(不要直接用 `orderStats`)
@@ -503,8 +506,8 @@ ew WebSocket() + 主动 send({type:'subscribe'})
 
   修之前 player 默认视图 16 列里有 6 列永远显示「—」(web 端同样中招)
 - **follow 端 header 窄视口不再换行**:窗口控件改 `position: fixed`(同 lead 端),header 右侧留 106px,标题 `.header-title{white-space:nowrap}`,WS 文字 `.ws-status{white-space:nowrap}`
-- **seed_p14 新增 `-fixusers` 开关**:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动线索订单
-  - `cleanupLegacyDuplicates()` 会把「同花名、非 p14_ 前缀、且没有任何线索引用」的账号改名成 `<username>_legacy` 并停用
+- **seed_p14 新增 `-fixusers` 开关**:只修用户(建缺失账号 / 补上级 / 清理同名遗留账号),不动注册订单
+  - `cleanupLegacyDuplicates()` 会把「同花名、非 p14_ 前缀、且没有任何注册引用」的账号改名成 `<username>_legacy` 并停用
 - **web 端玩家列表点行打不开详情抽屉**(naive-ui 没有 `@row-click`)→ 改用 `:row-props`,见 7.16
 - **follow LeadDetail / web PlayerDrawer 的 tab、title 标题里写了 mustache 不插值** → 改成 `:title` / `:tab` 动态绑定,见 7.17
 
@@ -514,8 +517,168 @@ ew WebSocket() + 主动 send({type:'subscribe'})
 |------|------|
 | 今日待办 | 待处理 10 / 高优先级 5 / 中优先级 0 / 已完成 0,10 张卡片(付费离线 · 付费每日跟进)全部带去跟进按钮 |
 | 看板 | 总注册 11 / 待跟进 11 / 已付费 6(转化率 54.5%)/ 已流失 0;业绩 ¥3041.94 / 14 单 / 6 人 / ARPU ¥506.99 + 7 天营收柱状图;跟进规则卡显示阈值与 cron |
-| 我的玩家 | 16 列动态列全部有值(区服/渠道/是否付费/最新线索状态/拉新员/认领员) |
+| 我的玩家 | 16 列动态列全部有值(区服/渠道/是否付费/最新注册状态/前端GS/后端GS) |
 | 玩家档案 | 基本信息(含最后跟进 / 最后活跃)+ 流转记录 + 玩家档案(6 笔订单)+ 写跟进 + 跟进历史 |
+
+---
+
+## 6.17 P16 修 5 个 bug(2026-11-04)
+
+### 6.17.1 web 端改成「只有 admin 能进」
+
+- **后端**(`backend/internal/api/scope.go`):`clientRoleAllowed["web"]` 从 `{admin, a_manager, a_lead, b_manager, b_lead}` 收成 `{admin}`
+  - 报错文案:`该账号没有后台权限,请用对应端登录`
+  - 员工本来就被拦(白名单里没有 a_staff / b_staff),**主管 / 组长原来能登**,现在一起拦掉
+- **前端**(`web/src/router/index.ts`):路由守卫加第二道闸 —— 登录后 `!userStore.isAdmin` → `userStore.logout()` + 跳 `/login?reason=no_permission`
+  - 兜底旧 token(后端白名单改了但用户手里还有旧 token)
+- **登录页**(`web/src/views/Login.vue`):`reason=no_permission` 时弹提示;登录成功后再判一次 role,非 admin 直接登出
+- ⚠️ 主管 / 组长现在只能走 lead / follow 端,web 后台是纯 admin 面板
+
+### 6.17.2 配置中心新增「维护端玩家列表字段配置」
+
+- 后端 `list_views.entity_type` 新增 **`follow_player`**(`model.ListViewEntityType`)
+  - 字段池:`getFollowPlayerFieldPool()`(与 player 同源,含 extension.* 动态字段)
+  - 默认视图种子:`defaultFollowPlayerViewFields()`(16 列,偏维护员视角:区服/渠道/是否付费/最新注册状态/前端GS/后端GS)
+  - `seedListViews` 加了一条 spec;**新库跑一次 `go run ./cmd/seed/` 就会建出来**
+- web:`web/src/views/system/FollowPlayerViewConfig.vue` + ConfigCenter 第 5 个 tab(`tab=follow-player-view`)
+- follow 端:`desktop-follow/src/views/Leads.vue` 读 `follow_player`,**读不到回退 `player`**(老库兼容)
+
+### 6.17.3 「配置中心改了字段名,列表不跟着变」的根因
+
+**根因**:列表列头用的是**已保存视图里的 `label`**,不是代码里字段池的默认 label。
+在 Go 代码里改 `playerFieldPoolStatic` 的 label,线上 `list_views.fields` 里的旧 label 不会自动更新 —— 这就是「代码改完还是显示拉新员/认领员」的原因(线上视图是 2026-10-03 存的,label 早就和代码默认名对不上了)。
+
+**修复**(`web/src/components/ListViewEditor.vue`):
+- 「已配置字段」表加 **「代码默认名」列**(展示字段池默认 label)
+- 工具栏加 **「对齐默认显示名」** 按钮:把所有列的显示名刷成代码默认值(⚠️ 会覆盖手工改过的名字)
+- 编辑弹窗里加「恢复默认名」按钮 + 显示当前代码默认名
+- `dirty` 比较改成 `normalizeFields()` 归一化后比 —— **不能直接 JSON.stringify**:后端存 jsonb,取回来 key 顺序被 PG 重排(按 key 长度 + 字典序),和前端构造顺序不一致,导致「保存成功后还显示有未保存改动」
+
+**操作约定**:改代码里的字段池默认名 → 到配置中心点「对齐默认显示名」→「保存」→ 列表才生效。
+
+### 6.17.4 玩家列表查询条件 + 年龄
+
+- 「是否有订单」改成 **「是否付费」**(参数 `is_paid`,与 `has_orders` 同义,`is_paid` 优先)
+- 新增 **「前端GS」**(`creator_id`)/ **「后端GS」**(`claimed_by`)两个下拉,选项来自 `userApi.options()`,按角色拆 A 部 / B 部
+- ⚠️ **顺手修了老 bug**:`has_orders=false` 的子查询原来是**不关联外层行**的 `NOT EXISTS`,只要全库有任意一笔 paid 订单,「无订单」筛选就恒为空 → 改成关联子查询
+  - 实测:已付费 23 + 未付费 16 = 总数 39(修之前「无订单」永远是 0)
+- 玩家详情抽屉:**去掉「首次 lead / 最后 lead / 最后跟进」那一行**,国家后面加 **「年龄」**
+  - 后端 `PlayerSummary` 加 `latest_player_age`(最新 lead 的 `player_age`)
+  - `playerDetail` 的头部字段改成取**最新**一条 lead(原来 `First()` 取的是最旧的一条)
+
+### 6.17.5 gameApi.list 的返回结构坑
+
+`GET /api/v1/games` 返回的是 **`{list, total, page, page_size}`**,不是数组。
+
+```ts
+// 错(会抛 TypeError,被 catch 吞掉 → 下拉框永远空)
+gameOptions.value = (resp.data || []).map(...)
+// 对
+const list = (resp.data?.list || resp.data || []) as Game[]
+```
+
+已修:`web/src/views/orders/Import.vue`(手动导入页)、`web/src/views/orders/List.vue`(订单列表筛选)、`web/src/views/system/UploadTemplates.vue`(订单上传模板管理)。
+**新写代码记住**:游戏列表一律 `resp.data?.list || resp.data || []`,并带 `page_size=100`。
+
+### 6.17.6 本轮验证脚本
+
+- `scripts/verify-web-fixes.js` —— web 端 21 项断言(配置中心 / 玩家列表筛选 / 抽屉 / 导入页下拉 / 非 admin 拦截)
+- `scripts/verify-follow-view.js` —— follow 端确认用的是 `follow_player` 视图
+- `scripts/verify-list-view-sync.js` —— 单独验证「配置中心改显示名 → 列表表头同步」
+- 三条脚本都用**无头 Chrome + CDP**,按仓库既有做法:同源 `fetch('/api/v1/auth/login')` 登录后把 token 写 localStorage
+- 跑法:先起 Chrome(`--headless=new --remote-debugging-port=9333 --user-data-dir=scripts/.chrome-profile`),再 `node scripts/verify-web-fixes.js`
+
+---
+
+## 6.18 P17 币种注册表 + 玩家上传模板 + 上传模板字段映射全量化(2026-11-05)
+
+### 6.18.1 币种注册表(currencies 表)
+
+**背景**:原来金额到处硬编码 `¥` / `CNY`,换个币种就显示错。
+
+**决定**:新建独立表 `currencies`,**不复用字典表**(dict 没有 symbol 字段,且 6.2 定了字典分类只允许 channel)。
+
+- 表:`code`(PK,ISO 4217 三位码) / `name` / `symbol` / `sort` / `status` / `remark`
+- 种子 22 条(CNY 人民币 ¥、USD 美元 $、EUR 欧元 €、JPY 日元 ¥、KRW 韩元 ₩ …)
+- `model/currency.go` + `service/currency.go`(`EnsureDefaultCurrencies`,启动时幂等写入)+ `api/currency.go`
+- 路由:`GET /api/v1/currencies`(**任何登录用户可读**)/ POST / PUT / DELETE(admin)
+
+**展示规则(全端统一)**:
+- **金额一律只显示数字**,不带任何符号
+- 货币**单独一列**,由注册表解析出「名称(符号)」,如 `人民币(¥)` / `美元($)`
+- 解析不到 code 就退化成显示 code;为空显示 `—`
+- 共享工具:`web/src/utils/currency.ts` / `desktop-follow/src/utils/currency.ts`
+  (`loadCurrencies` / `currencySymbol` / `currencyName` / `currencyLabel` / `currencyListLabel` / `formatAmount` / `formatAmountWithCurrency`)
+
+**列表视图 formatter**:`currency_tag`(单币种,订单列表用)/ `currency_list`(多币种汇总,玩家列表用)
+- 字段池:`order` 视图 `currency`(order_meta)、`player` / `follow_player` 视图 `currencies`(order_summary)
+
+### 6.18.2 后端不再默认人民币
+
+⚠️ **GORM 的坑**:字段带 `default` tag 时,Go 侧零值会被**跳过**交给 DB 默认值 —— 所以 `default:'CNY'` 会让「没传币种」静默变成人民币。
+
+- `model/order.go` / `model/upload_template.go`:`default:'CNY'` → `default:''`
+- `service/excel_parser.go` / `api/webhook.go` / `api/partner.go`:币种为空时**留空**,不再兜底 `"CNY"`
+- DB 用 `go run ./cmd/migrate/` 同步(实测 AutoMigrate 会把列默认值改成 `''::character varying`)
+
+### 6.18.3 上传模板:entity_type + 全量字段映射
+
+- `upload_templates` 加 `entity_type`(`order` / `player`,default `'order'`),**同一张表**按用途隔离
+- 列表接口按 `entity_type` 过滤;`normalizeEntityType()` 归一化(空 = order)
+- **`GET /api/v1/upload-templates/system-fields?entity=order|player`** 返回系统**全部**字段清单
+  (order 30 条 / player 24 条),含 `key / label / group / type / required / mappable / remark`
+- **`POST /api/v1/upload-templates/inspect-header`**(multipart)读上传文件的表头列名,前端据此做自定义映射
+- 必填字段:order = `order_no / player_id / amount / order_time`;player = `player_id / player_username / channel`
+- 前端 `web/src/views/system/UploadTemplates.vue` 用 `props.entityType` 复用同一套 UI
+  - 订单 tab:`<UploadTemplatesPanel entity-type="order" />`
+  - 玩家 tab:`<UploadTemplatesPanel entity-type="player" />`
+- 玩家导入链路:`api/player_import.go`(`POST /players/import/preview`、`POST /players/import`)
+  + `service/player_excel_parser.go`;入库为 **lead**,状态固定「待对接」,creator = 导入人
+  - 去重键:`(game_id, player_id, player_username)`,文件内 + 库内都算
+
+### 6.18.4 新增页面 / 入口
+
+| 位置 | 内容 |
+|------|------|
+| 配置中心第 6 个 tab「货币管理」 | `web/src/views/system/Currencies.vue`(币种 CRUD) |
+| 游戏管理第 3 个 tab「玩家上传模板」 | `entity-type="player"` 复用上面那个面板 |
+| `/players/import` | `web/src/views/players/Import.vue`(玩家手动导入,adminOnly) |
+
+- 订单 / 玩家列表顶部的「上传模板」「手动导入」按钮统一放**左上角** `.page-header`,与游戏管理「新增游戏」对齐
+- 玩家列表「上传模板」→ `/system/games?tab=player-upload`;「手动导入」→ `/players/import`
+
+### 6.18.5 本轮修掉的真 bug
+
+1. **新建上传模板 500**(`upload_template.go`):`c.Get("user_id")` 永远取不到值
+   —— middleware 用的 key 是 `CtxUserID`,值是字符串 `"userID"`(不是 `"user_id"`)。取不到 → `uid=0` → 外键 `fk_upload_templates_creator` 报错。
+   改成 `middleware.GetCurrentUserID(c)`。**这个 bug 让「新建上传模板」从来就没能用过**(老模板都是 seed 直接写库的)。
+2. **字段池 label 与种子 label 不一致**:`playerFieldPoolStatic.lead_count` 的 label 是英文 `leads`,种子是「注册数」
+   → 线上 follow 端列头显示 `leads`。统一成「注册数」。
+3. **同一个 code 在字段池里出现两次**:订单池里 `currency` 曾有 order_core「币种」+ order_meta「货币」两条
+   → 字段池下拉会列出两条同名不同 label 的字段,「对齐默认显示名」也会对不上。已删掉重复项,字段池里每个 code 只保留一条。
+
+### 6.18.6 线上数据已改了什么(DB 已同步,别重复跑)
+
+- `currencies` 表已建,22 条种子已写入
+- `upload_templates.entity_type` 列已加(default `'order'`)
+- `orders.currency` / `upload_templates.currency` 的**列默认值**已改成 `''`(原 `CNY`)
+- 三个默认视图都已加上货币列、label 已与字段池对齐:
+  | 视图 | id | 列数 | 货币列 |
+  |------|----|------|--------|
+  | `player` | 1 | 17 | `currencies`(order_summary / currency_list) |
+  | `order` | 2 | 12 | `currency`(order_meta / currency_tag) |
+  | `follow_player` | 3 | 17 | `currencies`(order_summary / currency_list) |
+
+  ⚠️ **改视图 label 只能用 UTF-8 字节发请求**(见 7.22),否则中文全变 `???`
+- 两个 seed 出来的订单模板(TWD / CODM 默认模板)`currency` 仍是 `CNY` —— 那是**模板自己配的默认币种**,
+  在「订单上传模板」页可以改成任意币种;**没有币种的订单会留空**,「货币」列显示 `—`
+
+### 6.18.7 本轮验证脚本
+
+- `scripts/verify-web-round2.js` —— web 端 **40 项**断言(货币管理 / 玩家上传模板 tab / 全量字段映射 / 读取文件列名 /
+  模板映射回填 / UI 新建模板 / 订单·玩家列表按钮与货币列 / 玩家导入页 / 看板无 ¥)
+- `scripts/verify-follow-view.js` —— follow 端 5 项(改成 17 列断言 + 货币列 + 金额纯数字)
+- `scripts/verify-web-fixes.js` —— 第一批 21 项回归,仍然全绿
 
 ---
 
@@ -650,7 +813,7 @@ DB 默认 `crm_password`(跟 docker-compose 默认对齐)。改 docker-compose �
 
 - 早期 seed 版本建的是无前缀账号(`username=ningchuan` / `xigndongg`),后来改成 `p14_` 前缀时**旧行没删**
 - DB 里于是同时存在两个「宁川」:`id=14 ningchuan` 和 `id=32 p14_ningchuan`
-- 登 `ningchuan` → JWT 里的 user id 是 14 → 待办 / 营收 / 可见线索**全是 0** → 极易误判成"功能没数据"
+- 登 `ningchuan` → JWT 里的 user id 是 14 → 待办 / 营收 / 可见注册**全是 0** → 极易误判成"功能没数据"
 - 已修:`seed_p14` 加 `cleanupLegacyDuplicates()` + `-fixusers` 开关,把这类账号改名 `<username>_legacy` 并停用
 - **教训**:测试账号的花名必须唯一;同名账号存在时,登录页要把 username 和 real_name 都列出来
 
@@ -678,8 +841,8 @@ DB 默认 `crm_password`(跟 docker-compose 默认对齐)。改 docker-compose �
 
 ### 7.17 Vue 模板属性里写 `{{ }}` 不会插值(2026-10-29)
 
-- `title="跟进历史 ({{ followRecords.length }})"` / `tab="线索 ({{ detail.leads.length }})"` 这类**写在 HTML 属性里的 mustache 是纯文本**,页面上原样显示
-- 改法:加冒号变成动态绑定 → `:title="'跟进历史 (' + followRecords.length + ')'"` / `:tab="'线索 (' + detail.leads.length + ')'"`
+- `title="跟进历史 ({{ followRecords.length }})"` / `tab="注册 ({{ detail.leads.length }})"` 这类**写在 HTML 属性里的 mustache 是纯文本**,页面上原样显示
+- 改法:加冒号变成动态绑定 → `:title="'跟进历史 (' + followRecords.length + ')'"` / `:tab="'注册 (' + detail.leads.length + ')'"`
 - 全局扫一遍:`grep -n '="[^"]*{{' --include=*.vue`(本轮在 follow LeadDetail + web PlayerDrawer 各抓到几处)
 
 ### 7.18 Tauri v2 ACL 没开窗口命令 → 拖动/最小化/最大化/关闭全废(2026-10-29)
@@ -781,7 +944,7 @@ node scripts\probe-dom.js http://127.0.0.1:9222 "document.getElementById('app').
 
 | # | 需求 | 改法 |
 |---|------|------|
-| 1 | 公开池里那个「实时推送已连接 / 离线」标签去掉(顶部已经有连接状态,两处重复) | `views/Pool.vue` 删掉那个 `n-tag`;`wsStore` 仍被 `watch(lastMessage)` 用着,import 保留 |
+| 1 | 注册对接池里那个「实时推送已连接 / 离线」标签去掉(顶部已经有连接状态,两处重复) | `views/Pool.vue` 删掉那个 `n-tag`;`wsStore` 仍被 `watch(lastMessage)` 用着,import 保留 |
 | 2 | 顶部用户只显示名字,不要身份 | `layouts/MainLayout.vue` 删掉 `role` 的 `n-tag`,只留 `real_name \|\| username` |
 | 3 | 每个菜单上下两个标题,去掉上面那个 | header 里的 `.header-title`(`route.meta.title`)删掉;各页面内容区自己的标题保留 —— 六个页面本来就都有内容区标题,删 header 标题不会让任何页面变成无标题 |
 | 4 | 左侧「后端」换成徽标图标,图标里两个字「海外」 | `.logo` 放 `.logo-mark`(32×32、圆角 10px、蓝色渐变、白字),抄 lead 端 `Login.vue` 的 `.brand-mark` 样式;展开时徽标右边补产品名「418后端玩家跟进」 |
@@ -811,7 +974,7 @@ node scripts\probe-dom.js http://127.0.0.1:9222 "document.getElementById('app').
 | 菜单 | 图标 | 菜单 | 图标 |
 |------|------|------|------|
 | 数据看板 | 四宫格 | 用户管理 | 单人 |
-| 线索管理 | 剪贴板 | 部门管理 | 组织架构 |
+| 注册管理 | 剪贴板 | 部门管理 | 组织架构 |
 | 玩家列表 | 双人 | 游戏管理 | 游戏手柄 |
 | 订单数据 | 票据 | 配置中心 | 推子滑块 |
 | 系统管理 | 齿轮 | 系统日志 | 文档 |
@@ -833,6 +996,47 @@ node scripts\shot-web-sider.js http://127.0.0.1:9333 scripts\.shots
 - 展开态 `siderW=220`、`items=5`、`svgCount=6`
 - 折叠态 `siderW=64`,5 个 `.n-menu-item-content` 里的 `<svg>` **全部存在且 20×20**
 - 出图:`scripts/.shots/web-sider-{expanded,collapsed,collapsed-zoom}.png`
+
+### 7.22 PowerShell 发 JSON 会把中文变成 `???`(2026-11-05)
+
+**症状**:用 `Invoke-RestMethod -Body ($obj | ConvertTo-Json)` PUT `list_views` 后,
+线上三个默认视图的**所有中文 label 全变成 `???`**,列表表头也跟着花掉。
+
+**根因**:PS 5.1 的 `-Body` 传字符串时按 **ASCII** 编码发出,中文直接变 `?`。
+浏览器里的 `fetch` 默认 UTF-8,所以**同一个接口从页面里调就没问题** —— 很容易误判成后端 bug。
+
+**修法**(本轮已修正线上数据):
+```powershell
+$bytes = [System.Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 12))
+Invoke-RestMethod -Uri $uri -Method Put -Headers $h `
+  -ContentType 'application/json; charset=utf-8' -Body $bytes
+```
+
+**顺带两个同源坑**:
+- `.ps1` 脚本文件本身**也必须带 UTF-8 BOM**,否则 PS 5.1 按 GBK 读,脚本里的中文会把引号配对搞乱 → 整个脚本报语法错
+- 写 `.ts` / `.vue` 也是同理(见本文开头「PowerShell 特殊事项」)
+- **改线上 label 后要复核**:把「字段池 available-fields」当唯一真相源回填(见 6.18.5 第 2 条)
+
+### 7.23 GORM `default` tag 会吃掉零值(2026-11-05)
+
+**症状**:Go 里 `Currency: ""` 传下去,DB 里却写进了 `'CNY'`。
+
+**根因**:GORM 的 struct tag 带 `default` 时,**零值字段会被跳过**,交给 DB 的列默认值。
+所以想「不填就留空」,光在 Go 侧写 `""` 没用,必须把 tag 和 DB 列默认值一起改掉
+(`default:''` + `go run ./cmd/migrate/` 让 AutoMigrate 同步列默认值)。
+
+⚠️ 反过来也成立:老代码里 `default:'CNY'` 这种「兜底人民币」会悄悄覆盖业务判断,
+本轮把 `orders.currency` / `upload_templates.currency` 都改成了 `default:''`。
+
+### 7.24 CDP `DOM.setFileInputFiles` 的路径必须是规范化绝对路径(2026-11-05)
+
+- 传**不存在的路径** → Chrome 会造一个 size=0 的空 File,页面照样显示文件名,但上传时 XHR 直接 `error`(status 0 / "Network Error")
+- 路径里带 `..` 段(`scripts/../test_orders.csv`)也可能解析失败
+- **正解**:`path.resolve()` 之后传,并且先 `fs.existsSync()` 确认文件在
+- 文件要放在**真实位置**(本仓库的 CSV 在 `backend/scripts/`,不在仓库根 `scripts/`)
+
+排查这类"Network Error"最快的办法:在页面里 hook `XMLHttpRequest.prototype.open/send`,
+把 `send` 的 body 类型(`FormData`)、以及 `load/error/abort/timeout` 事件全打出来 —— 比猜快得多。
 
 ---
 
@@ -901,4 +1105,4 @@ docker exec crm-postgres psql -U crm -d crm_db -c "\dt"
 
 ---
 
-**最后更新**:2026-10-29 · follow 端补齐三批(P15)+ 数据权限分层落地(6.16)+ 端到端验证挖出的六个新坑(7.13 struct tag / 7.14 同名遗留账号 / 7.15 并发截图时机 / 7.16 naive-ui 无 row-click / 7.17 属性里不插值 / 7.10-7.12)+ 三端 API 地址配置化 + player 列表补齐 P10 动态列字段。
+**最后更新**:2026-11-05 · P17 币种注册表(currencies 表)+ 金额去 ¥/CNY + 订单/玩家列表加「货币」列(6.18.1~6.18.2)· 上传模板全量字段映射 + entity_type(order/player)· 游戏管理新增「玩家上传模板」tab · 配置中心新增「货币管理」tab · 玩家手动导入页(6.18.3~6.18.4)· 修掉「新建上传模板 500(created_by 外键)」等三个真 bug(6.18.5)· 新坑:PowerShell JSON 编码毁 label(7.22)/ GORM default 吃零值(7.23)/ CDP 传文件路径(7.24)。前一轮:web 端收紧为纯 admin + 维护端玩家列表字段配置 + 玩家列表筛选与年龄(6.17)。

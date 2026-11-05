@@ -20,7 +20,7 @@ const router = createRouter({
       children: [
         { path: 'dashboard', name: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '看板' } },
         { path: 'todo', name: 'todo', component: () => import('@/views/TodayTodo.vue'), meta: { title: '今日待办' } },
-        { path: 'pool', name: 'pool', component: () => import('@/views/Pool.vue'), meta: { title: '公开池' } },
+        { path: 'pool', name: 'pool', component: () => import('@/views/Pool.vue'), meta: { title: '注册对接池' } },
         { path: 'leads', name: 'leads', component: () => import('@/views/Leads.vue'), meta: { title: '我的玩家' } },
         { path: 'leads/:id', name: 'lead-detail', component: () => import('@/views/LeadDetail.vue'), meta: { title: '玩家详情' } },
         { path: 'search', name: 'search', component: () => import('@/views/Search.vue'), meta: { title: '查询' } }

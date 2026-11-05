@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div v-if="lead">
     <div class="page-header">
       <div>
@@ -33,7 +33,7 @@
     <div v-if="lead.is_paid" class="paid-banner">
       <span class="paid-icon" aria-hidden="true"></span>
       <span class="paid-text">
-        <b>本线索已计入「已付费」</b>
+        <b>本注册已计入「已付费」</b>
         <small class="muted">
           {{ lead.paid_auto ? '订单系统自动识别' : '' }}
           {{ lead.paid_mark ? (lead.paid_auto ? ' + ' : '') + '人工标记' : '' }}
@@ -139,7 +139,7 @@
       <n-grid :cols="4" :x-gap="12" style="margin-bottom: 12px">
         <n-gi>
           <div class="mini-stat">
-            <div class="mini-label">线索数</div>
+            <div class="mini-label">注册数</div>
             <div class="mini-value">{{ playerDetail.summary?.lead_count ?? 0 }}</div>
           </div>
         </n-gi>
@@ -158,7 +158,7 @@
         <n-gi>
           <div class="mini-stat">
             <div class="mini-label">充值总额</div>
-            <div class="mini-value">¥{{ money(playerDetail.summary?.total_order_amount) }}</div>
+            <div class="mini-value">{{ money(playerDetail.summary?.total_order_amount) }}</div>
           </div>
         </n-gi>
       </n-grid>
@@ -176,7 +176,7 @@
         <tbody>
           <tr v-for="o in playerDetail.orders" :key="o.id">
             <td><code>{{ o.order_no }}</code></td>
-            <td>¥{{ money(o.amount) }}</td>
+            <td>{{ money(o.amount) }}</td>
             <td>{{ orderStatusLabel(o.status) }}</td>
             <td>{{ formatTime(o.order_time) }}</td>
             <td>{{ attributionLabel(o.attribution_status) }}</td>
@@ -239,6 +239,7 @@ import {
   useMessage
 } from 'naive-ui'
 import { leadApi, followRecordApi, followApi, playerApi } from '@/api/modules'
+import { formatAmount, currencySymbol, loadCurrencies } from '@/utils/currency'
 import { useUserStore } from '@/stores/user'
 import { useWSStore } from '@/stores/ws'
 
@@ -320,7 +321,7 @@ function formatTime(t: string | null) {
 }
 
 function money(v: any) {
-  return Number(v || 0).toFixed(2)
+  return formatAmount(v)
 }
 
 function orderStatusLabel(s: string) {
@@ -362,7 +363,7 @@ async function handleArchive() {
 
 async function handleMarkPaid() {
   if (!lead.value) return
-  if (!confirm('确认将该线索标记为「已付费」？')) return
+  if (!confirm('确认将该注册标记为「已付费」？')) return
   markPaidLoading.value = true
   try {
     const resp: any = await leadApi.markPaid(lead.value.id)
@@ -481,6 +482,7 @@ async function loadFollowRecords() {
 }
 
 onMounted(async () => {
+  loadCurrencies()
   if (!userStore.userInfo) {
     try { await userStore.fetchMe() } catch {}
   }

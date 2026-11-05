@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia'
+﻿import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { buildWsUrl } from '@/config/api'
 
@@ -118,8 +118,8 @@ export const useWSStore = defineStore('ws', () => {
         id: `${msg.time}_${msg.event}_${data.order_id}`,
         event: msg.event,
         channel: msg.channel,
-        title: `高额订单 ¥${data.amount}`,
-        body: `${data.game_code || ''} 玩家 ${data.player_id} 充值 ¥${data.amount}(阈值 ¥${data.high_value_threshold})` +
+        title: `高额订单 ${data.amount}`,
+        body: `${data.game_code || ''} 玩家 ${data.player_id} 充值 ${data.amount}(阈值 ${data.high_value_threshold})` +
               (data.claimed_by_name ? ` · 维护员 ${data.claimed_by_name}` : ' · 暂无人认领'),
         link: data.lead_id ? `/leads/${data.lead_id}` : undefined,
         amount: data.amount,
@@ -138,8 +138,8 @@ export const useWSStore = defineStore('ws', () => {
         id: `${msg.time}_${msg.event}_${data.order_id}`,
         event: msg.event,
         channel: msg.channel,
-        title: `玩家充值 ¥${data.amount}`,
-        body: `${data.game_code || ''} 玩家 ${data.player_id} 支付 ¥${data.amount}` +
+        title: `玩家充值 ${data.amount}`,
+        body: `${data.game_code || ''} 玩家 ${data.player_id} 支付 ${data.amount}` +
               (data.claimed_by_name ? ` · 维护员 ${data.claimed_by_name}` : ' · 暂无人认领'),
         link: data.lead_id ? `/leads/${data.lead_id}` : undefined,
         amount: data.amount,

@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <n-layout has-sider style="height: 100vh">
     <!-- 侧栏菜单 -->
     <n-layout-sider
@@ -47,7 +47,7 @@
                 />
               </n-space>
             </template>
-            关闭后,公开池新线索不再推送到此设备(本端继续可访问)
+            关闭后,注册对接池新注册不再推送到此设备(本端继续可访问)
           </n-tooltip>
 
           <n-divider vertical />
@@ -134,7 +134,7 @@ const menuOptions: MenuOption[] = [
     icon: menuIcon(['M4 4h7v7H4z', 'M13 4h7v4h-7z', 'M13 10h7v10h-7z', 'M4 13h7v7H4z'])
   },
   {
-    label: '公开池',
+    label: '注册对接池',
     key: 'pool',
     icon: menuIcon(['M6 4h12l2 10v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5z', 'M4 14h4l1.6 3h4.8L16 14h4'])
   },
@@ -164,7 +164,7 @@ async function onToggleAccept(val: boolean) {
   switchLoading.value = true
   try {
     await userStore.setAcceptOrders(val)
-    message.success(val ? '已开启接单 — 公开池将推送新线索' : '已停止接单 — 休息时间不会被打扰')
+    message.success(val ? '已开启接单 — 注册对接池将推送新注册' : '已停止接单 — 休息时间不会被打扰')
   } catch (err: any) {
     message.error(err?.message || '切换失败')
   } finally {
@@ -203,8 +203,8 @@ watch(
       // 高额订单:弹 n-notification + 点"查看详情"跳转
       notify.create({
         type: 'warning',
-        title: `高额订单 ¥${data.amount}`,
-        content: `${data.game_code || ''} 玩家 ${data.player_id} 充值 ¥${data.amount}` +
+        title: `高额订单 ${data.amount}`,
+        content: `${data.game_code || ''} 玩家 ${data.player_id} 充值 ${data.amount}` +
                  (data.claimed_by_name ? ` · 维护员 ${data.claimed_by_name}` : ' · 暂无人认领'),
         duration: 8000,
         closable: true,

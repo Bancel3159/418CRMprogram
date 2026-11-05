@@ -2,7 +2,7 @@
   <div>
     <div class="page-header">
       <div>
-        <span class="page-title">公开池</span>
+        <span class="page-title">注册对接池</span>
         <n-tag type="warning" size="large" style="margin-left: 12px">
           {{ total }} 条注册等待对接
         </n-tag>
@@ -21,10 +21,10 @@
       style="margin-bottom: 16px"
       @close="latestBroadcast = null"
     >
-      <strong>新线索：</strong>{{ latestBroadcast }}
+      <strong>新注册：</strong>{{ latestBroadcast }}
     </n-alert>
 
-    <!-- 线索列表 -->
+    <!-- 注册列表 -->
     <n-card v-for="lead in leads" :key="lead.id" style="margin-bottom: 12px" hoverable>
       <div style="display: flex; justify-content: space-between; align-items: start; gap: 16px">
         <div style="flex: 1">
@@ -51,7 +51,7 @@
           </div>
 
           <div style="color: #6b7280; font-size: 13px">
-            拉新员工：{{ lead.creator?.real_name || lead.creator?.username }}
+            前端GS工：{{ lead.creator?.real_name || lead.creator?.username }}
           </div>
         </div>
 
@@ -64,7 +64,7 @@
       </div>
     </n-card>
 
-    <n-empty v-if="leads.length === 0 && !loading" description="公开池暂时没有线索" />
+    <n-empty v-if="leads.length === 0 && !loading" description="注册对接池暂时没有注册" />
   </div>
 </template>
 
@@ -151,7 +151,7 @@ function handleWSMessage(msg: any) {
     const summary = `${d.game_code || ''} 新玩家：${d.player_country || ''}${d.player_age || ''}岁 加入${d.region || ''}区（${d.is_target || ''}）`
     latestBroadcast.value = summary
     notification.info({
-      title: '新线索进入公开池',
+      title: '新注册进入注册对接池',
       content: summary + (d.rendered_message ? `\n${d.rendered_message}` : ''),
       duration: 6000
     })

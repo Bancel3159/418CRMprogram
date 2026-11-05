@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <span style="font-size: 18px; font-weight: 700">我的维护看板</span>
@@ -88,7 +88,7 @@
         <n-gi>
           <div class="mini-stat">
             <div class="mini-label">充值总额</div>
-            <div class="mini-value">¥{{ money(kpi.total_revenue) }}</div>
+            <div class="mini-value">{{ money(kpi.total_revenue) }}</div>
           </div>
         </n-gi>
         <n-gi>
@@ -106,7 +106,7 @@
         <n-gi>
           <div class="mini-stat">
             <div class="mini-label">人均充值</div>
-            <div class="mini-value">¥{{ money(kpi.arpu) }}</div>
+            <div class="mini-value">{{ money(kpi.arpu) }}</div>
           </div>
         </n-gi>
       </n-grid>
@@ -118,7 +118,7 @@
             v-for="(t, idx) in revenueTrend"
             :key="`rev-${idx}`"
             style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px"
-            :title="`${t.date}\n充值 ¥${money(t.amount)}\n笔数 ${t.count}`"
+            :title="`${t.date}\n充值 ${money(t.amount)}\n笔数 ${t.count}`"
           >
             <div :style="{ width: '10px', height: revenueBarHeight(t.amount) + 'px', background: '#f59e0b', borderRadius: '2px 2px 0 0' }" />
             <div style="font-size: 10px; color: #6b7280">{{ shortDate(t.date) }}</div>
@@ -151,11 +151,11 @@
       </div>
     </n-card>
 
-    <!-- 跳转到我的玩家 / 公开池 -->
+    <!-- 跳转到我的玩家 / 注册对接池 -->
     <n-card style="margin-top: 16px">
       <n-space>
         <n-button type="primary" @click="$router.push('/leads')">查看我的玩家</n-button>
-        <n-button @click="$router.push('/pool')">公开池</n-button>
+        <n-button @click="$router.push('/pool')">注册对接池</n-button>
         <n-button @click="$router.push('/search')">查询玩家</n-button>
       </n-space>
     </n-card>
@@ -166,6 +166,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { NGrid, NGi, NCard, NSpace, NButton, NSelect, useMessage } from 'naive-ui'
 import { statsApi, followConfigApi } from '@/api/modules'
+import { formatAmount, loadCurrencies } from '@/utils/currency'
 
 const message = useMessage()
 const loading = ref(false)
@@ -200,7 +201,7 @@ function barHeight(v: number) {
 }
 
 function money(v: any) {
-  return Number(v || 0).toFixed(2)
+  return formatAmount(v)
 }
 
 function revenueBarHeight(v: number) {
@@ -239,6 +240,7 @@ async function loadRules() {
 }
 
 onMounted(() => {
+  loadCurrencies()
   loadOverview()
   loadRules()
 })
@@ -267,7 +269,7 @@ onMounted(() => {
 .stat-card .sub { font-size: 11px; color: #9ca3af; margin-top: 4px; }
 .mini-stat { padding: 8px 12px; background: #f9fafb; border-radius: 8px; min-width: 0; }
 .mini-label { font-size: 12px; color: #6b7280; }
-/* 金额不折行(窄视口下 ¥3041.94 会被拆成两行) */
+/* 金额不折行(窄视口下 3041.94 会被拆成两行) */
 .mini-value { font-size: 20px; font-weight: 700; color: #0f172a; margin-top: 2px; white-space: nowrap; }
 .text-muted { color: #9ca3af; font-size: 13px; padding: 16px; text-align: center; }
 </style>

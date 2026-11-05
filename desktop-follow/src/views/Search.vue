@@ -30,7 +30,7 @@
       @update:page="(p: number) => { pagination.page = p; doSearch() }"
     />
 
-    <n-empty v-if="!loading && rows.length === 0 && searched" description="未找到匹配的线索" />
+    <n-empty v-if="!loading && rows.length === 0 && searched" description="未找到匹配的注册" />
   </div>
 </template>
 
@@ -114,7 +114,7 @@ async function doSearch() {
 
 onMounted(() => {
   loadOptions()
-  // 首次进入空查询,展示自己可见的线索(默认 RBAC 范围)
+  // 首次进入空查询,展示自己可见的注册(默认 RBAC 范围)
   doSearch()
 })
 </script>

@@ -30,6 +30,7 @@ import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NDataTable, NButton, NSpace, NSelect, NTag, NEmpty, useMessage, type DataTableColumns } from 'naive-ui'
 import { playerApi, listViewApi, type ListViewField } from '@/api/modules'
+import { formatAmount, currencyListLabel, loadCurrencies } from '@/utils/currency'
 import { useOptions } from '@/composables/useOptions'
 
 const router = useRouter()
@@ -54,10 +55,18 @@ const hasOrdersOptions = [
 ]
 
 // ============ P10 视图配置 + 动态列 ============
-// 列由 admin 在「配置中心 → 玩家列表字段配置」维护,follow 端只读
+// 列由 admin 在「配置中心 → 维护端玩家列表字段配置」维护,follow 端只读
+// 没有 follow_player 视图时(老库)回退到 web 端玩家列表的 player 视图
 const viewFields = ref<ListViewField[]>([])
 
 async function loadDefaultView() {
+  try {
+    const resp: any = await listViewApi.getDefault('follow_player')
+    viewFields.value = (resp.data?.fields || []) as ListViewField[]
+    if (viewFields.value.length > 0) return
+  } catch {
+    // 未配置 follow_player 视图,继续回退
+  }
   try {
     const resp: any = await listViewApi.getDefault('player')
     viewFields.value = (resp.data?.fields || []) as ListViewField[]
@@ -71,7 +80,7 @@ const FALLBACK_FIELDS: ListViewField[] = [
   { code: 'game_code', label: '游戏', source: 'lead_basic', width: 100 },
   { code: 'player_id', label: '玩家 ID', source: 'lead_basic', width: 140 },
   { code: 'latest_username', label: '玩家名', source: 'lead_basic', width: 120 },
-  { code: 'lead_count', label: '线索数', source: 'lead_aggregation', width: 90, formatter: 'number' },
+  { code: 'lead_count', label: '注册数', source: 'lead_aggregation', width: 90, formatter: 'number' },
   { code: 'order_count', label: '订单数', source: 'order_summary', width: 90, formatter: 'number' },
   { code: 'total_order_amount', label: '充值金额', source: 'order_summary', width: 120, formatter: 'money' },
   { code: 'last_follow_at', label: '最后跟进', source: 'follow_record', width: 170, formatter: 'datetime' }
@@ -152,7 +161,12 @@ function formatByFormatter(fmt: string, val: any, code: string, row: any): any {
     case 'number':
       return typeof val === 'number' ? val.toLocaleString('zh-CN') : String(val)
     case 'money':
-      return `¥${Number(val || 0).toFixed(2)}`
+      // 金额只显示数字,货币单独一列(currency_list)
+      return formatAmount(val)
+    case 'currency_list': {
+      const list = Array.isArray(val) ? (val as string[]) : []
+      return currencyListLabel(list) || '—'
+    }
     case 'target_tag':
       return h(NTag, { size: 'small', type: val === 'target' ? 'success' : 'default' }, () => val === 'target' ? '目标' : '非目标')
     case 'paid_tag':
@@ -176,7 +190,7 @@ function formatByFormatter(fmt: string, val: any, code: string, row: any): any {
 function openDetail(row: any) {
   const leadId = row?.latest_lead_id
   if (!leadId) {
-    message.warning('该玩家没有可查看的线索')
+    message.warning('该玩家没有可查看的注册')
     return
   }
   router.push(`/leads/${leadId}`)
@@ -203,6 +217,7 @@ async function loadList() {
 }
 
 onMounted(async () => {
+  loadCurrencies()
   loadOptions()
   await loadDefaultView()
   await loadList()

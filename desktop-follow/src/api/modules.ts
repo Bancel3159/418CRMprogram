@@ -39,7 +39,7 @@ export const authApi = {
   me: () => instance.get('/auth/me')
 }
 
-// 线索
+// 注册
 export const leadApi = {
   pool: (params: any) => instance.get('/leads/pool', { params }),
   list: (params: any) => instance.get('/leads', { params }),
@@ -94,7 +94,7 @@ export const dictApi = {
 
 // ============ P10 列表视图（字段可配置）============
 // 与 web 端同一个接口：default 视图的 fields 描述列定义
-export type ListViewEntityType = 'player' | 'order'
+export type ListViewEntityType = 'player' | 'follow_player' | 'order'
 
 export interface ListViewField {
   code: string
@@ -111,6 +111,21 @@ export const listViewApi = {
   // 取默认视图（entity_type + is_default=true 合并查询）
   getDefault: (entity_type: ListViewEntityType) =>
     instance.get('/list-views', { params: { entity_type, is_default: 'true' } })
+}
+
+// ============ 币种注册表(名称 + 符号)============
+// 金额只显示数字,货币符号/名称从这张表解析
+export interface Currency {
+  code: string
+  name: string
+  symbol: string
+  sort: number
+  status: string
+  remark: string
+}
+
+export const currencyApi = {
+  list: () => instance.get('/currencies')
 }
 
 // 统计（follow 端看板）

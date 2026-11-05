@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="page-header">
-      <div class="page-title">我提交的线索</div>
+      <div class="page-title">我提交的注册</div>
       <n-button @click="loadList">刷新</n-button>
     </div>
 

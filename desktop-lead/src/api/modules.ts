@@ -43,7 +43,7 @@ export const authApi = {
   me: () => instance.get('/auth/me')
 }
 
-// 游戏/字典/线索（前端提交用到的）
+// 游戏/字典/注册（前端提交用到的）
 export const gameApi = {
   list: () => instance.get('/games', { params: { page: 1, page_size: 100 } })
 }
@@ -62,7 +62,7 @@ export const uploadApi = {
   }
 }
 
-// 提交线索的扩展字段(由 Web 后台配置,A/B 员工拉新时按需展示)
+// 提交注册的扩展字段(由 Web 后台配置,A/B 员工拉新时按需展示)
 // 后端在返回 select 类型且设置了 dict_category 的字段时,会把字典选项灌到 options 里
 // (格式: [{label, value}, ...]),前端无需另查字典
 export interface ExtensionField {

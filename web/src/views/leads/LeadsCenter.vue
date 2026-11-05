@@ -14,10 +14,10 @@
         animated
         @update:value="onTabChange"
       >
-        <n-tab-pane name="list" tab="线索列表">
+        <n-tab-pane name="list" tab="注册列表">
           <ListPanel />
         </n-tab-pane>
-        <n-tab-pane name="pool" tab="线索池">
+        <n-tab-pane name="pool" tab="注册对接池">
           <PoolPanel />
         </n-tab-pane>
         <n-tab-pane v-if="userStore.isAdmin" name="broadcast" tab="广播模板">

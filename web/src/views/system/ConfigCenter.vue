@@ -21,8 +21,14 @@
         <n-tab-pane name="player-view" tab="玩家列表字段配置">
           <PlayerViewConfig />
         </n-tab-pane>
+        <n-tab-pane name="follow-player-view" tab="维护端玩家列表字段配置">
+          <FollowPlayerViewConfig />
+        </n-tab-pane>
         <n-tab-pane name="order-view" tab="订单列表字段配置">
           <OrderViewConfig />
+        </n-tab-pane>
+        <n-tab-pane name="currency" tab="货币管理">
+          <CurrenciesPanel />
         </n-tab-pane>
       </n-tabs>
     </n-card>
@@ -36,19 +42,19 @@ import { NCard, NTabs, NTabPane, NText } from 'naive-ui'
 import DictsPanel from './Dicts.vue'
 import ExtensionFieldsPanel from './ExtensionFields.vue'
 import PlayerViewConfig from './PlayerViewConfig.vue'
+import FollowPlayerViewConfig from './FollowPlayerViewConfig.vue'
 import OrderViewConfig from './OrderViewConfig.vue'
+import CurrenciesPanel from './Currencies.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const validTabs = ['dict', 'extension', 'player-view', 'order-view'] as const
+const validTabs = ['dict', 'extension', 'player-view', 'follow-player-view', 'order-view', 'currency'] as const
 type TabName = (typeof validTabs)[number]
 
 function pickInitial(): TabName {
   const q = route.query.tab as string | undefined
-  if (q === 'extension') return 'extension'
-  if (q === 'player-view') return 'player-view'
-  if (q === 'order-view') return 'order-view'
+  if (q && (validTabs as readonly string[]).includes(q)) return q as TabName
   return 'dict'
 }
 
@@ -59,7 +65,7 @@ function onTabChange(val: TabName) {
 }
 
 onMounted(() => {
-  if (route.query.tab) activeTab.value = route.query.tab as TabName
+  activeTab.value = pickInitial()
 })
 </script>
 

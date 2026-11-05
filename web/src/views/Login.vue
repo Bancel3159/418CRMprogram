@@ -55,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed } from 'vue'
+import { reactive, ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { NForm, NFormItem, NInput, NButton, NTag, useMessage, type FormRules } from 'naive-ui'
 import { useUserStore } from '@/stores/user'
@@ -90,6 +90,12 @@ async function handleLogin() {
   loading.value = true
   try {
     await userStore.login(form.username, form.password, '')
+    // web 端只允许超级管理员(后端 client=web 白名单同规则,这里再兜一层)
+    if (userStore.userInfo?.role !== 'admin') {
+      userStore.logout()
+      message.error('该账号没有后台权限,请使用对应端登录')
+      return
+    }
     message.success('登录成功')
     const redirect = (route.query.redirect as string) || '/dashboard'
     router.push(redirect)
@@ -99,6 +105,13 @@ async function handleLogin() {
     loading.value = false
   }
 }
+
+// 被路由守卫踢回来时,提示原因
+onMounted(() => {
+  if (route.query.reason === 'no_permission') {
+    message.warning('该账号没有后台权限,请使用对应端登录')
+  }
+})
 </script>
 
 <style scoped>

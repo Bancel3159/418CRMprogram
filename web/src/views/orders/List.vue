@@ -1,5 +1,13 @@
 ﻿<template>
   <div>
+    <!-- 顶部操作条：和「游戏管理 → 新增游戏」一样放在左上角 -->
+    <div class="page-header">
+      <n-space>
+        <n-button v-if="userStore.isAdmin" @click="goUploadTemplates">上传模板</n-button>
+        <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
+      </n-space>
+    </div>
+
     <!-- 过滤栏 -->
     <n-card size="small" style="margin-bottom: 12px">
       <n-space :wrap="false">
@@ -12,7 +20,6 @@
         <n-date-picker v-model:value="dateRange" type="daterange" clearable style="width: 260px" @update:value="onDateChange" />
         <n-button @click="loadList">查询</n-button>
         <n-button quaternary @click="resetFilter">重置</n-button>
-        <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
       </n-space>
     </n-card>
 
@@ -33,6 +40,7 @@ import { ref, reactive, h, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NSpace, NTag, NSelect, NInput, NDatePicker, NCard, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
 import { orderApi, gameApi, listViewApi, type Order, type ListViewField } from '@/api/modules'
+import { formatAmount, currencyLabel, loadCurrencies } from '@/utils/currency'
 import { useUserStore } from '@/stores/user'
 
 const message = useMessage()
@@ -180,7 +188,12 @@ function formatByFormatter(fmt: string, val: any, _code: string): any {
     case 'number':
       return typeof val === 'number' ? val.toLocaleString('zh-CN') : String(val)
     case 'money':
-      return `¥${Number(val || 0).toFixed(2)}`
+      // 金额只显示数字,货币符号单独一列(currency_tag)
+      return formatAmount(val)
+    case 'currency_tag': {
+      // 币种显示「名称(符号)」,如 人民币(¥) / 美元($);取不到注册表就退回 code
+      return currencyLabel(val as string) || (val ? String(val) : '—')
+    }
     case 'order_status_tag': {
       const map: Record<string, { t: string; l: string }> = {
         paid: { t: 'success', l: '已支付' },
@@ -248,8 +261,10 @@ async function loadList() {
 
 async function loadGames() {
   try {
-    const resp: any = await gameApi.list()
-    gameOptions.value = (resp.data || []).map((g: any) => ({ label: `${g.code} - ${g.name}`, value: g.id }))
+    const resp: any = await gameApi.list({ page: 1, page_size: 100 })
+    // 后端返回 { list, total, page, page_size },取 list(直接 .map 会因为不是数组而抛错)
+    const list = (resp.data?.list || resp.data || []) as any[]
+    gameOptions.value = list.map((g: any) => ({ label: `${g.code} - ${g.name}`, value: g.id }))
   } catch {}
 }
 
@@ -287,7 +302,12 @@ function goImport() {
   router.push('/orders/import')
 }
 
+function goUploadTemplates() {
+  router.push('/system/games?tab=upload')
+}
+
 onMounted(async () => {
+  loadCurrencies()
   await loadDefaultView()
   loadGames()
   loadList()
@@ -295,4 +315,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.page-header {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 16px;
+}
 </style>

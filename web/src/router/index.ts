@@ -33,13 +33,13 @@ const router = createRouter({
           path: 'leads',
           name: 'leads',
           component: () => import('@/views/leads/LeadsCenter.vue'),
-          meta: { title: '线索管理' }
+          meta: { title: '注册管理' }
         },
         {
           path: 'leads/:id',
           name: 'lead-detail',
           component: () => import('@/views/leads/Detail.vue'),
-          meta: { title: '线索详情' }
+          meta: { title: '注册详情' }
         },
         {
           path: 'orders',
@@ -58,6 +58,12 @@ const router = createRouter({
           name: 'order-import',
           component: () => import('@/views/orders/Import.vue'),
           meta: { title: '导入订单', adminOnly: true }
+        },
+        {
+          path: 'players/import',
+          name: 'player-import',
+          component: () => import('@/views/players/Import.vue'),
+          meta: { title: '导入玩家', adminOnly: true }
         },
         {
           path: 'orders/:id',
@@ -123,9 +129,17 @@ router.beforeEach(async (to, from, next) => {
     await userStore.fetchMe()
   }
 
-  // admin 专属页面
-  if (to.meta.adminOnly && !userStore.isAdmin) {
-    next({ name: 'dashboard' })
+  // token 失效(fetchMe 失败会清 token)
+  if (!userStore.isLoggedIn) {
+    next({ name: 'login', query: { redirect: to.fullPath } })
+    return
+  }
+
+  // web 端只有超级管理员能进(2026-11-04 起主管 / 组长也失去后台权限)
+  // 后端 /auth/login 的 client=web 白名单同样只放 admin,这里是第二道闸(旧 token 兜底)
+  if (!userStore.isAdmin) {
+    userStore.logout()
+    next({ name: 'login', query: { reason: 'no_permission' } })
     return
   }
 

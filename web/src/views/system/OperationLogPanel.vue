@@ -136,10 +136,10 @@ const targetTypeOptions = [
   { label: '游戏', value: 'game' },
   { label: '字典', value: 'dict' },
   { label: '广播模板', value: 'broadcast_template' },
-  { label: '线索', value: 'lead' },
+  { label: '注册', value: 'lead' },
   { label: '订单', value: 'order' },
   { label: '合作方', value: 'partner' },
-  { label: '上传模板', value: 'upload_template' },
+  { label: '订单上传模板', value: 'upload_template' },
   { label: '系统', value: 'system' }
 ]
 const statusOptions = [

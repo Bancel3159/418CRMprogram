@@ -2,7 +2,7 @@
   <div v-if="lead">
     <div class="page-header">
       <div class="page-title">
-        线索详情 #{{ lead.id }}
+        注册详情 #{{ lead.id }}
         <n-tag :type="statusType" size="small" style="margin-left: 8px">{{ statusLabel }}</n-tag>
       </div>
       <n-space>
@@ -20,7 +20,7 @@
           :loading="actionLoading"
           @click="handleRelease"
         >
-          释放回公开池
+          释放回注册对接池
         </n-button>
         <n-button
           v-if="lead.status !== 'archived' && canArchive"
@@ -38,7 +38,7 @@
           <h3 style="margin: 0 0 16px">基本信息</h3>
           <n-descriptions :column="2" label-placement="left" label-width="100" bordered>
             <n-descriptions-item label="游戏">{{ lead.game?.name }} ({{ lead.game?.code }})</n-descriptions-item>
-            <n-descriptions-item label="拉新员工">{{ lead.creator?.real_name || lead.creator?.username }}</n-descriptions-item>
+            <n-descriptions-item label="前端GS工">{{ lead.creator?.real_name || lead.creator?.username }}</n-descriptions-item>
             <n-descriptions-item label="渠道">{{ lead.channel }}</n-descriptions-item>
             <n-descriptions-item label="是否目标">
               <n-tag :type="lead.is_target === 'target' ? 'success' : 'default'" size="small">
@@ -86,10 +86,10 @@
           <h3 style="margin: 0 0 16px">流转记录</h3>
           <n-timeline>
             <n-timeline-item type="info" :title="'提交时间'" :time="formatTime(lead.created_at)">
-              {{ lead.creator?.real_name }} 提交了线索
+              {{ lead.creator?.real_name }} 提交了注册
             </n-timeline-item>
             <n-timeline-item v-if="lead.claimed_at" type="success" title="认领时间" :time="formatTime(lead.claimed_at)">
-              {{ lead.claimed_by_user?.real_name }} 认领了线索
+              {{ lead.claimed_by_user?.real_name }} 认领了注册
             </n-timeline-item>
             <n-timeline-item v-if="lead.released_at" type="warning" title="释放/归档时间" :time="formatTime(lead.released_at)">
               状态变为 {{ statusLabel }}
@@ -228,7 +228,7 @@ async function handleRelease() {
   actionLoading.value = true
   try {
     await leadApi.release(lead.value.id)
-    message.success('已释放回公开池')
+    message.success('已释放回注册对接池')
     loadDetail()
   } catch {} finally {
     actionLoading.value = false

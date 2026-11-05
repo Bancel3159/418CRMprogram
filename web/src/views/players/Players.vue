@@ -1,5 +1,13 @@
 ﻿<template>
   <div>
+    <!-- 顶部操作条：和「游戏管理 → 新增游戏」一样放在左上角 -->
+    <div class="page-header">
+      <n-space>
+        <n-button v-if="userStore.isAdmin" @click="goUploadTemplates">上传模板</n-button>
+        <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
+      </n-space>
+    </div>
+
     <!-- 筛选条 -->
     <div class="card-section" style="padding: 12px; margin-bottom: 12px">
       <n-space wrap>
@@ -7,7 +15,9 @@
         <n-input v-model:value="filterCountry" placeholder="国家(模糊)" clearable style="width: 160px" @keyup.enter="loadList" @clear="loadList" />
         <n-select v-model:value="filterGameId" placeholder="游戏" clearable style="width: 200px" :options="gameOptions" @update:value="loadList" />
         <n-select v-model:value="filterIsTarget" placeholder="是否目标" clearable style="width: 120px" :options="targetOptions" @update:value="loadList" />
-        <n-select v-model:value="filterHasOrders" placeholder="是否有订单" clearable style="width: 140px" :options="hasOrdersOptions" @update:value="loadList" />
+        <n-select v-model:value="filterIsPaid" placeholder="是否付费" clearable style="width: 120px" :options="isPaidOptions" @update:value="loadList" />
+        <n-select v-model:value="filterCreatorId" placeholder="前端GS" clearable filterable style="width: 170px" :options="creatorOptions" @update:value="loadList" />
+        <n-select v-model:value="filterClaimerId" placeholder="后端GS" clearable filterable style="width: 170px" :options="claimerOptions" @update:value="loadList" />
         <n-button @click="loadList" :loading="loadingList">查询</n-button>
       </n-space>
     </div>
@@ -43,15 +53,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, h, computed } from 'vue'
+import { ref, onMounted, onUnmounted, h, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { NDataTable, NButton, NSpace, NInput, NSelect, NTag, NTooltip, useMessage, type DataTableColumns } from 'naive-ui'
-import { playerApi, gameApi, listViewApi, type PlayerSummary, type ListViewField } from '@/api/modules'
+import { playerApi, gameApi, userApi, listViewApi, type PlayerSummary, type ListViewField } from '@/api/modules'
+import { formatAmount, currencyLabel, currencyListLabel, loadCurrencies } from '@/utils/currency'
 import { useUserStore } from '@/stores/user'
 import PlayerDrawer from './PlayerDrawer.vue'
 import PlayerEditDrawer from './PlayerEditDrawer.vue'
 
 const userStore = useUserStore()
 const message = useMessage()
+const router = useRouter()
 
 const players = ref<PlayerSummary[]>([])
 const loadingList = ref(false)
@@ -60,17 +73,21 @@ const filterPlayerId = ref('')
 const filterCountry = ref('')
 const filterGameId = ref<number | null>(null)
 const filterIsTarget = ref<string | null>(null)
-const filterHasOrders = ref<string | null>(null)
+const filterIsPaid = ref<string | null>(null)
+const filterCreatorId = ref<number | null>(null)
+const filterClaimerId = ref<number | null>(null)
 
 const gameOptions = ref<{ label: string; value: number }[]>([])
+const creatorOptions = ref<{ label: string; value: number }[]>([])
+const claimerOptions = ref<{ label: string; value: number }[]>([])
 
 const targetOptions = [
   { label: '目标', value: 'target' },
   { label: '非目标', value: 'not_target' }
 ]
-const hasOrdersOptions = [
-  { label: '有订单', value: 'true' },
-  { label: '无订单', value: 'false' }
+const isPaidOptions = [
+  { label: '已付费', value: 'true' },
+  { label: '未付费', value: 'false' }
 ]
 
 const pagination = ref({ page: 1, pageSize: 20, itemCount: 0, showSizePicker: true, pageSizes: [10, 20, 50, 100] })
@@ -201,7 +218,16 @@ function formatByFormatter(fmt: string, val: any, code: string, row: PlayerSumma
     case 'number':
       return typeof val === 'number' ? val.toLocaleString('zh-CN') : String(val)
     case 'money':
-      return `¥${Number(val || 0).toFixed(2)}`
+      // 金额只显示数字,货币单独一列(currency_list)
+      return formatAmount(val)
+    case 'currency_list': {
+      const list = Array.isArray(val) ? (val as string[]) : []
+      return currencyListLabel(list) || '—'
+    }
+    case 'currency_tag': {
+      // 币种显示「名称(符号)」,如 人民币(¥) / 美元($);取不到注册表就退回 code
+      return currencyLabel(val as string) || (val ? String(val) : '—')
+    }
     case 'target_tag':
       return h(NTag, { size: 'small', type: val === 'target' ? 'success' : 'default' }, () => val === 'target' ? '目标' : '非目标')
     case 'paid_tag':
@@ -230,6 +256,34 @@ async function loadGames() {
   } catch (e) {}
 }
 
+// 前端GS / 后端GS 下拉：按角色拆成 A 部(拉新)与 B 部(认领)
+async function loadUsers() {
+  try {
+    const r: any = await userApi.options()
+    const list = (r.data?.list || r.data || []) as any[]
+    const nameOf = (u: any) => u.real_name || u.username
+    creatorOptions.value = list
+      .filter((u: any) => u.role === 'admin' || String(u.role).startsWith('a_'))
+      .map((u: any) => ({ label: `${nameOf(u)}（${roleLabelOf(u.role)}）`, value: u.id }))
+    claimerOptions.value = list
+      .filter((u: any) => u.role === 'admin' || String(u.role).startsWith('b_'))
+      .map((u: any) => ({ label: `${nameOf(u)}（${roleLabelOf(u.role)}）`, value: u.id }))
+  } catch (e) {}
+}
+
+function roleLabelOf(role: string) {
+  const map: Record<string, string> = {
+    admin: '管理员',
+    a_manager: '前端主管',
+    a_lead: '前端组长',
+    a_staff: '前端员工',
+    b_manager: '后端主管',
+    b_lead: '后端组长',
+    b_staff: '后端员工'
+  }
+  return map[role] || role
+}
+
 async function loadList() {
   loadingList.value = true
   try {
@@ -241,7 +295,9 @@ async function loadList() {
     if (filterCountry.value.trim()) params.country = filterCountry.value.trim()
     if (filterGameId.value !== null) params.game_id = filterGameId.value
     if (filterIsTarget.value) params.is_target = filterIsTarget.value
-    if (filterHasOrders.value) params.has_orders = filterHasOrders.value
+    if (filterIsPaid.value) params.is_paid = filterIsPaid.value
+    if (filterCreatorId.value !== null) params.creator_id = filterCreatorId.value
+    if (filterClaimerId.value !== null) params.claimed_by = filterClaimerId.value
 
     const r: any = await playerApi.list(params)
     players.value = r.data?.list || []
@@ -251,14 +307,40 @@ async function loadList() {
   }
 }
 
+// 配置中心改了列配置后,回到本页要能看到新列 —— 窗口重新获得焦点时重拉一次视图
+function onWindowFocus() {
+  loadDefaultView()
+}
+
 onMounted(async () => {
+  window.addEventListener('focus', onWindowFocus)
+  loadCurrencies()
   await loadDefaultView()
   loadGames()
+  loadUsers()
   loadList()
 })
+
+onUnmounted(() => {
+  window.removeEventListener('focus', onWindowFocus)
+})
+
+function goImport() {
+  router.push('/players/import')
+}
+
+function goUploadTemplates() {
+  router.push('/system/games?tab=player-upload')
+}
 </script>
 
 <style scoped>
+.page-header {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 16px;
+}
 :deep(.num) {
   font-family: 'SF Mono', Consolas, monospace;
   font-size: 13px;

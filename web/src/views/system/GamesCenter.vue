@@ -15,8 +15,11 @@
         <n-tab-pane name="games" tab="游戏列表">
           <GamesPanel />
         </n-tab-pane>
-        <n-tab-pane name="upload" tab="上传模板">
-          <UploadTemplatesPanel />
+        <n-tab-pane name="upload" tab="订单上传模板">
+          <UploadTemplatesPanel entity-type="order" />
+        </n-tab-pane>
+        <n-tab-pane name="player-upload" tab="玩家上传模板">
+          <UploadTemplatesPanel entity-type="player" />
         </n-tab-pane>
       </n-tabs>
     </n-card>
@@ -35,7 +38,8 @@ const router = useRouter()
 
 const TAB_MAP: Record<string, string> = {
   games: 'games',
-  upload: 'upload'
+  upload: 'upload',
+  'player-upload': 'player-upload'
 }
 
 const activeTab = ref<string>((route.query.tab as string) || 'games')

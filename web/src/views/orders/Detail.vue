@@ -14,7 +14,8 @@
               <n-descriptions-item label="订单号">{{ order.order_no }}</n-descriptions-item>
               <n-descriptions-item label="玩家 ID">{{ order.player_id }}</n-descriptions-item>
               <n-descriptions-item label="游戏">{{ order.game?.code }} - {{ order.game?.name }}</n-descriptions-item>
-              <n-descriptions-item label="金额">¥{{ order.amount }} {{ order.currency }}</n-descriptions-item>
+              <n-descriptions-item label="金额">{{ formatAmount(order.amount) }}</n-descriptions-item>
+              <n-descriptions-item label="货币">{{ currencyLabel(order.currency) || '-' }}</n-descriptions-item>
               <n-descriptions-item label="状态">{{ statusLabel(order.status) }}</n-descriptions-item>
               <n-descriptions-item label="来源">{{ sourceLabel(order.source) }}</n-descriptions-item>
               <n-descriptions-item label="下单时间">{{ formatDate(order.order_time) }}</n-descriptions-item>
@@ -85,6 +86,7 @@ import { ref, onMounted, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NCard, NDescriptions, NDescriptionsItem, NTag, NButton, NSpace, NSpin, NInput, NDivider, NDataTable, NEmpty, useMessage, type DataTableColumns } from 'naive-ui'
 import { orderApi, type Order, type Lead } from '@/api/modules'
+import { formatAmount, currencyLabel, loadCurrencies } from '@/utils/currency'
 
 const route = useRoute()
 const router = useRouter()
@@ -153,14 +155,17 @@ function attributionType(s: string) {
   return ({ auto_attributed: 'success', manual_attributed: 'success', pending_attribution: 'warning' } as any)[s] || 'default'
 }
 function leadStatusLabel(s: string) {
-  return h(NTag, { size: 'small', type: s === 'claimed' ? 'success' : s === 'archived' ? 'default' : 'warning' as any }, () => ({ pending: '公开池', claimed: '已对接', archived: '已归档' } as any)[s] || s)
+  return h(NTag, { size: 'small', type: s === 'claimed' ? 'success' : s === 'archived' ? 'default' : 'warning' as any }, () => ({ pending: '注册对接池', claimed: '已对接', archived: '已归档' } as any)[s] || s)
 }
 function formatDate(s: string) {
   if (!s) return '-'
   return new Date(s).toLocaleString('zh-CN', { hour12: false })
 }
 
-onMounted(loadDetail)
+onMounted(() => {
+  loadCurrencies()
+  loadDetail()
+})
 </script>
 
 <style scoped>

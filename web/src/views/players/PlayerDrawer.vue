@@ -26,6 +26,8 @@
             <span class="ph-value">{{ detail.summary.latest_username || '—' }}</span>
             <span class="ph-label" style="margin-left: 24px">国家</span>
             <span class="ph-value">{{ detail.summary.latest_country || '—' }}</span>
+            <span class="ph-label" style="margin-left: 24px">年龄</span>
+            <span class="ph-value">{{ detail.summary.latest_player_age || '—' }}</span>
             <span class="ph-label" style="margin-left: 24px">目标</span>
             <n-tag size="small" :type="detail.summary.latest_is_target === 'target' ? 'success' : 'default'">
               {{ detail.summary.latest_is_target === 'target' ? '是' : '否' }}
@@ -34,7 +36,7 @@
           <div class="kpi-strip">
             <div class="kpi-cell">
               <div class="kpi-num">{{ detail.summary.lead_count }}</div>
-              <div class="kpi-cap">线索</div>
+              <div class="kpi-cap">注册</div>
             </div>
             <div class="kpi-cell">
               <div class="kpi-num">{{ detail.summary.order_count }}</div>
@@ -45,17 +47,11 @@
               <div class="kpi-cap">已付订单</div>
             </div>
             <div class="kpi-cell">
-              <div class="kpi-num" style="color: #2563eb">{{ Number(detail.summary.total_order_amount).toFixed(2) }}</div>
-              <div class="kpi-cap">总金额</div>
+              <div class="kpi-num" style="color: #2563eb">{{ formatAmount(detail.summary.total_order_amount) }}</div>
+              <div class="kpi-cap">
+                总金额<span v-if="playerCurrencyLabel"> · {{ playerCurrencyLabel }}</span>
+              </div>
             </div>
-          </div>
-          <div class="ph-row small">
-            <span class="ph-label">首次 lead</span>
-            <span class="ph-value mono">{{ fmtDateTime(detail.summary.first_lead_at) }}</span>
-            <span class="ph-label" style="margin-left: 24px">最后 lead</span>
-            <span class="ph-value mono">{{ fmtDateTime(detail.summary.last_lead_at) }}</span>
-            <span class="ph-label" style="margin-left: 24px">最后跟进</span>
-            <span class="ph-value mono">{{ fmtDateTime(detail.summary.last_follow_at) }}</span>
           </div>
         </div>
 
@@ -104,8 +100,8 @@
             </div>
           </n-tab-pane>
 
-          <!-- 线索 -->
-          <n-tab-pane name="leads" :tab="'线索 (' + detail.leads.length + ')'">
+          <!-- 注册 -->
+          <n-tab-pane name="leads" :tab="'注册 (' + detail.leads.length + ')'">
             <div v-for="l in detail.leads" :key="l.id" class="lead-card">
               <div class="lead-row">
                 <n-tag size="small" :type="leadStatusType(l.status)">{{ leadStatusLabel(l.status) }}</n-tag>
@@ -130,7 +126,7 @@
                 <span class="mono">#{{ o.id }} · {{ o.order_no }}</span>
                 <n-tag size="small" :type="orderTagType(o.status)">{{ orderStatusLabel(o.status) }}</n-tag>
                 <span class="amount" :style="`color: ${o.status === 'paid' ? '#10b981' : '#64748b'}`">
-                  {{ Number(o.amount).toFixed(2) }} {{ o.currency }}
+                  {{ formatAmount(o.amount) }} {{ currencySymbol(o.currency) }}
                 </span>
                 <span style="margin-left: auto; color: #94a3b8; font-size: 12px">{{ fmtDateTime(o.order_time) }}</span>
               </div>
@@ -152,7 +148,7 @@
                 <span style="margin-left: auto; color: #94a3b8; font-size: 12px">{{ fmtDateTime(f.created_at) }}</span>
               </div>
               <div style="margin-top: 6px; white-space: pre-wrap">{{ f.content }}</div>
-              <div style="margin-top: 4px; font-size: 12px; color: #94a3b8">线索 #{{ f.lead_id }}</div>
+              <div style="margin-top: 4px; font-size: 12px; color: #94a3b8">注册 #{{ f.lead_id }}</div>
             </div>
             <div v-if="!detail.follow_records.length" style="padding: 24px; text-align: center; color: #94a3b8">暂无跟进记录</div>
           </n-tab-pane>
@@ -166,6 +162,7 @@
 import { ref, computed, watch } from 'vue'
 import { NDrawer, NDrawerContent, NTabs, NTabPane, NTag, NSpin, useMessage } from 'naive-ui'
 import { playerApi, type PlayerDetailResponse } from '@/api/modules'
+import { formatAmount, currencySymbol, currencyListLabel, loadCurrencies } from '@/utils/currency'
 
 const props = defineProps<{
   show: boolean
@@ -185,11 +182,14 @@ const drawerTitle = computed(() => {
   return `玩家 ${detail.value.summary.latest_username || detail.value.summary.player_id}`
 })
 
+// 该玩家订单涉及到的币种(金额只显示数字,币种在这里标注)
+const playerCurrencyLabel = computed(() => currencyListLabel(detail.value?.summary.currencies || []))
+
 const timeline = computed(() => {
   if (!detail.value) return []
   const items: Array<{ key: string; type: string; tag: string; tagType: 'success' | 'info' | 'warning' | 'error' | 'default'; time: string; data: any }> = []
   for (const l of detail.value.leads) {
-    items.push({ key: `lead-${l.id}`, type: 'lead', tag: '新线索', tagType: 'info', time: l.created_at, data: l })
+    items.push({ key: `lead-${l.id}`, type: 'lead', tag: '新注册', tagType: 'info', time: l.created_at, data: l })
   }
   for (const f of detail.value.follow_records) {
     items.push({ key: `follow-${f.id}`, type: 'follow', tag: '跟进', tagType: 'warning', time: f.created_at, data: f })
@@ -203,6 +203,7 @@ const timeline = computed(() => {
 watch(() => [props.show, props.playerId, props.gameId], async () => {
   if (props.show && props.playerId) {
     loading.value = true
+    loadCurrencies()
     try {
       const r: any = await playerApi.detail(props.playerId, props.gameId)
       detail.value = r.data || null

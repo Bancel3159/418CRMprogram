@@ -93,7 +93,7 @@ const menuOptions = computed<MenuOption[]>(() => {
       icon: menuIcon(['M4 4h7v7H4z', 'M13 4h7v4h-7z', 'M13 10h7v10h-7z', 'M4 13h7v7H4z'])
     },
     {
-      label: '线索管理',
+      label: '注册管理',
       key: '/leads',
       icon: menuIcon([
         'M9 4h6v3H9z',

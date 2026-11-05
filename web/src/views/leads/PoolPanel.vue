@@ -51,7 +51,7 @@ const columns: DataTableColumns<Lead> = [
     render: (row: Lead) => h(NTag, { type: row.is_target === 'target' ? 'success' : 'default', size: 'small' }, () => row.is_target === 'target' ? '目标' : '非目标')
   },
   { title: '提交时间', key: 'created_at', width: 170 },
-  { title: '拉新员工', key: 'creator.real_name', width: 100, render: (row: Lead) => row.creator?.real_name || row.creator?.username },
+  { title: '前端GS工', key: 'creator.real_name', width: 100, render: (row: Lead) => row.creator?.real_name || row.creator?.username },
   {
     title: '操作',
     key: 'actions',

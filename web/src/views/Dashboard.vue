@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <n-space>
@@ -82,7 +82,7 @@
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat">
             <div class="mini-label">总流水</div>
-            <div class="mini-value" style="color: #18a058">¥{{ formatMoney(orderStats.total_revenue) }}</div>
+            <div class="mini-value" style="color: #18a058">{{ formatMoney(orderStats.total_revenue) }}</div>
             <div class="mini-sub">已支付订单</div>
           </div>
         </n-gi>
@@ -103,21 +103,21 @@
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat">
             <div class="mini-label">ARPU</div>
-            <div class="mini-value" style="color: #2080f0">¥{{ formatMoney(orderStats.arpu) }}</div>
+            <div class="mini-value" style="color: #2080f0">{{ formatMoney(orderStats.arpu) }}</div>
             <div class="mini-sub">人均营收</div>
           </div>
         </n-gi>
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat success-bg">
             <div class="mini-label">前端业绩</div>
-            <div class="mini-value" style="color: #18a058">¥{{ formatMoney(orderStats.a_team_revenue) }}</div>
+            <div class="mini-value" style="color: #18a058">{{ formatMoney(orderStats.a_team_revenue) }}</div>
             <div class="mini-sub">{{ orderStats.a_team_orders || 0 }} 笔</div>
           </div>
         </n-gi>
         <n-gi span="1 m:1 l:1">
           <div class="mini-stat info-bg">
             <div class="mini-label">后端业绩</div>
-            <div class="mini-value" style="color: #2080f0">¥{{ formatMoney(orderStats.b_team_revenue) }}</div>
+            <div class="mini-value" style="color: #2080f0">{{ formatMoney(orderStats.b_team_revenue) }}</div>
             <div class="mini-sub">{{ orderStats.b_team_orders || 0 }} 笔</div>
           </div>
         </n-gi>

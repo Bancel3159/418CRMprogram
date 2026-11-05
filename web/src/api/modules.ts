@@ -138,7 +138,7 @@ export const broadcastApi = {
   render: (data: any) => http.post<any, any>('/broadcast-templates/render', data)
 }
 
-// ============ 线索 ============
+// ============ 注册 ============
 export type LeadStatus = 'pending' | 'claimed' | 'archived'
 export type IsTarget = 'target' | 'not_target'
 
@@ -196,7 +196,7 @@ export const uploadApi = {
   }
 }
 
-// ============ P7：订单 / 上传模板 / 合作方 ============
+// ============ P7：订单 / 订单上传模板 / 合作方 ============
 
 export type OrderStatus = 'paid' | 'refunded' | 'pending' | 'cancelled'
 export type OrderSource = 'manual' | 'api' | 'webhook'
@@ -299,7 +299,36 @@ export const uploadTemplateApi = {
   create: (data: any) => http.post<any, any>('/upload-templates', data),
   get: (id: number) => http.get<any, any>(`/upload-templates/${id}`),
   update: (id: number, data: any) => http.put<any, any>(`/upload-templates/${id}`, data),
-  delete: (id: number) => http.delete<any, any>(`/upload-templates/${id}`)
+  delete: (id: number) => http.delete<any, any>(`/upload-templates/${id}`),
+  // 系统字段清单(entity=order | player)—— 上传模板「字段映射」表的数据源
+  systemFields: (entity: 'order' | 'player') =>
+    http.get<any, any>('/upload-templates/system-fields', { params: { entity } }),
+  // 读取上传文件的表头列名(multipart: file)
+  inspectHeader: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post<any, any>('/upload-templates/inspect-header', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+  }
+}
+
+// ============ 币种注册表(名称 + 符号)============
+// 金额只显示数字,货币符号/名称从这张表解析
+export interface Currency {
+  code: string
+  name: string
+  symbol: string
+  sort: number
+  status: string
+  remark: string
+}
+
+export const currencyApi = {
+  list: () => http.get<any, any>('/currencies'),
+  create: (data: any) => http.post<any, any>('/currencies', data),
+  update: (code: string, data: any) => http.put<any, any>(`/currencies/${code}`, data),
+  delete: (code: string) => http.delete<any, any>(`/currencies/${code}`)
 }
 
 // ============ 合作方(已合并到 Game.partner_config,以下为兼容保留) ============
@@ -368,6 +397,11 @@ export interface PlayerSummary {
   latest_username: string
   latest_country: string
   latest_is_target: string
+  latest_region?: string
+  latest_channel?: string
+  latest_player_age?: number  // 最新 lead 的玩家年龄(0 = 未填)
+  lead_status?: string
+  is_paid?: boolean
   lead_count: number
   order_count: number
   paid_order_count: number
@@ -377,7 +411,10 @@ export interface PlayerSummary {
   last_follow_at: string | null
   creator_ids: number[]
   claimed_by_ids: number[]
+  creator_names?: string[]
+  claimer_names?: string[]
   lead_ids: number[]
+  currencies?: string[]   // 该玩家名下订单涉及的币种(code 列表)
 }
 
 export interface PlayerFollowRecord {
@@ -401,12 +438,31 @@ export const playerApi = {
   list: (params?: any) => http.get<any, any>('/players', { params }),
   kpi: () => http.get<any, any>('/players/kpi'),
   detail: (player_id: string, game_id: number) =>
-    http.get<any, any>(`/players/${encodeURIComponent(player_id)}/${game_id}`)
+    http.get<any, any>(`/players/${encodeURIComponent(player_id)}/${game_id}`),
+  // 玩家上传导入(admin)
+  importPreview: (game_id: number, template_id: number, file: File) => {
+    const fd = new FormData()
+    fd.append('game_id', String(game_id))
+    fd.append('template_id', String(template_id))
+    fd.append('file', file)
+    return http.post<any, any>('/players/import/preview', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+  },
+  import: (game_id: number, template_id: number, file: File) => {
+    const fd = new FormData()
+    fd.append('game_id', String(game_id))
+    fd.append('template_id', String(template_id))
+    fd.append('file', file)
+    return http.post<any, any>('/players/import', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+  }
 }
 
 // ============ 列表视图(玩家 / 订单 字段可配置)============
 
-export type ListViewEntityType = 'player' | 'order'
+export type ListViewEntityType = 'player' | 'follow_player' | 'order'
 
 export interface ListViewField {
   code: string

@@ -16,7 +16,7 @@
       <n-alert type="warning" :bordered="false" style="margin-bottom: 16px">
         <template #default>
           <div style="font-size: 12px; line-height: 1.6">
-            本操作<b>绕过常规业务校验</b>,可修改归属(游戏/拉新员/维护员)、状态机、付费标记、流失状态等。
+            本操作<b>绕过常规业务校验</b>,可修改归属(游戏/前端GS/维护员)、状态机、付费标记、流失状态等。
             所有改动会写入<b>操作审计</b>(系统管理  操作审计),含 before/after 全量快照。
           </div>
         </template>
@@ -37,8 +37,8 @@
               </n-form-item>
             </n-gi>
             <n-gi>
-              <n-form-item label="拉新员 creator_id">
-                <n-select v-model:value="form.creator_id" :options="userOptions" filterable placeholder="选择拉新员"
+              <n-form-item label="前端GS creator_id">
+                <n-select v-model:value="form.creator_id" :options="userOptions" filterable placeholder="选择前端GS"
                   :consistent-menu-width="false" />
               </n-form-item>
             </n-gi>
@@ -305,7 +305,7 @@ const extPreview = computed(() => {
 
 // 字段中文名映射(用于变更预览 tag)
 const FIELD_LABELS: Record<string, string> = {
-  game_id: '游戏', creator_id: '拉新员', channel: '渠道', player_username: '玩家账号',
+  game_id: '游戏', creator_id: '前端GS', channel: '渠道', player_username: '玩家账号',
   player_game_name: '游戏内昵称', player_id: '玩家ID', region: '区服',
   player_country: '国家', player_age: '年龄', is_target: '是否目标', community: '社群',
   token_code: 'Discord Token', status: '状态', claimed_by: '维护员', claimed_at: '认领时间',

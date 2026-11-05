@@ -17,7 +17,7 @@
       </n-gi>
       <n-gi>
         <n-card size="small">
-          <div class="stat-label">线索变更</div>
+          <div class="stat-label">注册变更</div>
           <div class="stat-value" style="color: #2080f0">{{ leadCount }}</div>
         </n-card>
       </n-gi>
@@ -106,10 +106,10 @@ const targetTypeOptions = [
   { label: '部门', value: 'department' },
   { label: '游戏', value: 'game' },
   { label: '字典', value: 'dict' },
-  { label: '线索', value: 'lead' },
+  { label: '注册', value: 'lead' },
   { label: '订单', value: 'order' },
   { label: '广播模板', value: 'broadcast_template' },
-  { label: '上传模板', value: 'upload_template' },
+  { label: '订单上传模板', value: 'upload_template' },
   { label: '系统', value: 'system' }
 ]
 

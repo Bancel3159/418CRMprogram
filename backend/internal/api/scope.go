@@ -138,6 +138,37 @@ func (r *Router) visibleLeadScope(c *gin.Context) (*gorm.DB, bool) {
 		Where("creator_id IN ? OR claimed_by IN ?", ids, ids), true
 }
 
+// scopedLeads 返回带可见范围条件的 leads 查询基座(每次调用都是新链,可安全给多个聚合复用)
+//
+// 列名带表前缀,兼容 JOIN games / users 的查询;admin 不加条件。
+// 聚合类接口(stats/*)统一从这里取基座,避免某个看板漏掉范围过滤。
+func (r *Router) scopedLeads(c *gin.Context) *gorm.DB {
+	q := r.DB.Model(&model.Lead{})
+	ids, restricted := r.visibleUserIDs(c)
+	if !restricted {
+		return q
+	}
+	return q.Where("(leads.creator_id IN ? OR leads.claimed_by IN ?)", ids, ids)
+}
+
+// canAccessOrder 是否可访问该订单(与 orderList 的口径保持一致)
+//
+//   - 未归属(lead_id IS NULL)→ 只有 admin(订单还没落到任何人头上)
+//   - 已归属 → 归属 lead 必须在可见范围内
+func (r *Router) canAccessOrder(c *gin.Context, order *model.Order) bool {
+	if order == nil {
+		return false
+	}
+	if order.LeadID == nil {
+		return middleware.GetCurrentRole(c) == model.RoleAdmin
+	}
+	var lead model.Lead
+	if err := r.DB.Select("id", "creator_id", "claimed_by").First(&lead, *order.LeadID).Error; err != nil {
+		return false
+	}
+	return r.canAccessLead(c, &lead)
+}
+
 // clientRoleAllowed 各端允许登录的角色
 //
 // lead   = 前端提交端(A 部)

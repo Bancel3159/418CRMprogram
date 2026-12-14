@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"crm-backend/internal/middleware"
 	"crm-backend/internal/model"
 	"crm-backend/internal/service"
 	"crm-backend/pkg/response"
@@ -153,6 +154,12 @@ func (r *Router) orderGet(c *gin.Context) {
 		return
 	}
 
+	// 权限范围:未归属订单仅 admin;已归属订单要求归属 lead 在可见范围内
+	if !r.canAccessOrder(c, &order) {
+		response.Forbidden(c, "无权查看该订单")
+		return
+	}
+
 	// 候选 lead 列表(供人工绑定时使用)
 	var candidates []model.Lead
 	if order.LeadID == nil {
@@ -188,6 +195,34 @@ func (r *Router) orderBind(c *gin.Context) {
 	}
 	userID, _ := c.Get("userID")
 	uid, _ := userID.(uint)
+
+	// 权限范围:订单本身要可见(未归属订单仅 admin),目标 lead 也要在可见范围内
+	var current model.Order
+	if err := r.DB.First(&current, uint(id)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.NotFound(c, "订单不存在")
+			return
+		}
+		response.ServerError(c, "查询失败")
+		return
+	}
+	if !r.canAccessOrder(c, &current) {
+		response.Forbidden(c, "无权操作该订单")
+		return
+	}
+	var target model.Lead
+	if err := r.DB.First(&target, req.LeadID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.NotFound(c, "目标注册不存在")
+			return
+		}
+		response.ServerError(c, "查询失败")
+		return
+	}
+	if !r.canAccessLead(c, &target) {
+		response.Forbidden(c, "无权绑定到该注册")
+		return
+	}
 
 	attributor := service.NewAttributor(r.DB)
 	if err := attributor.AttributeManual(uint(id), req.LeadID, uid); err != nil {
@@ -561,6 +596,10 @@ func (r *Router) orderDelete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		response.FailWithStatus(c, http.StatusBadRequest, 400, "ID 格式错误")
+		return
+	}
+	if middleware.GetCurrentRole(c) != model.RoleAdmin {
+		response.Forbidden(c, "仅 admin 可删除订单")
 		return
 	}
 	if err := r.DB.Delete(&model.Order{}, uint(id)).Error; err != nil {

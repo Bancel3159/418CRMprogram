@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	"crm-backend/internal/middleware"
 	"crm-backend/internal/model"
 	"crm-backend/pkg/response"
 )
@@ -67,11 +66,11 @@ func (r *Router) statsOverview(c *gin.Context) {
 	tr := parseTimeRange(c)
 	resp := overviewResp{}
 
-	// 总数
-	r.DB.Model(&model.Lead{}).Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).Count(&resp.LeadCount)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusPending, tr.Start, tr.End).Count(&resp.PoolCount)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.ClaimedCount)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusArchived, tr.Start, tr.End).Count(&resp.ArchivedCount)
+	// 总数(按可见范围过滤:admin 全部,主管=自己+下属,组长=自己+直属下属,员工=自己)
+	r.scopedLeads(c).Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).Count(&resp.LeadCount)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusPending, tr.Start, tr.End).Count(&resp.PoolCount)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.ClaimedCount)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusArchived, tr.Start, tr.End).Count(&resp.ArchivedCount)
 
 	// 今日 / 本周 / 本月
 	now := time.Now()
@@ -82,9 +81,9 @@ func (r *Router) statsOverview(c *gin.Context) {
 	}
 	startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 
-	r.DB.Model(&model.Lead{}).Where("created_at >= ?", startOfDay).Count(&resp.TodayCount)
-	r.DB.Model(&model.Lead{}).Where("created_at >= ?", startOfWeek).Count(&resp.WeekCount)
-	r.DB.Model(&model.Lead{}).Where("created_at >= ?", startOfMonth).Count(&resp.MonthCount)
+	r.scopedLeads(c).Where("created_at >= ?", startOfDay).Count(&resp.TodayCount)
+	r.scopedLeads(c).Where("created_at >= ?", startOfWeek).Count(&resp.WeekCount)
+	r.scopedLeads(c).Where("created_at >= ?", startOfMonth).Count(&resp.MonthCount)
 
 	// 转化率
 	if resp.LeadCount > 0 {
@@ -112,7 +111,7 @@ func (r *Router) statsTrend(c *gin.Context) {
 	var rows []Row
 
 	// 按天聚合
-	err := r.DB.Model(&model.Lead{}).
+	err := r.scopedLeads(c).
 		Select("DATE(created_at) AS date, COUNT(*) AS count").
 		Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).
 		Group("DATE(created_at)").
@@ -157,7 +156,7 @@ func (r *Router) statsByGame(c *gin.Context) {
 	}
 	var rows []Row
 
-	r.DB.Model(&model.Lead{}).
+	r.scopedLeads(c).
 		Select("leads.game_id, games.code, games.name, COUNT(*) AS count").
 		Joins("LEFT JOIN games ON games.id = leads.game_id").
 		Where("leads.created_at BETWEEN ? AND ?", tr.Start, tr.End).
@@ -165,11 +164,7 @@ func (r *Router) statsByGame(c *gin.Context) {
 		Order("count DESC").
 		Scan(&rows)
 
-	// 计算总数（按部门过滤后）
-	role := middleware.GetCurrentRole(c)
-	userID := middleware.GetCurrentUserID(c)
-	_ = userID
-
+	// 计算总数（已按可见范围过滤）
 	total := int64(0)
 	for _, r := range rows {
 		total += r.Count
@@ -190,7 +185,6 @@ func (r *Router) statsByGame(c *gin.Context) {
 		})
 	}
 
-	_ = role
 	response.OK(c, result)
 }
 
@@ -212,7 +206,7 @@ func (r *Router) statsByChannel(c *gin.Context) {
 	}
 	var rows []Row
 
-	r.DB.Model(&model.Lead{}).
+	r.scopedLeads(c).
 		Select("channel, COUNT(*) AS count").
 		Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).
 		Group("channel").
@@ -258,7 +252,7 @@ func (r *Router) statsByCountry(c *gin.Context) {
 	}
 	var rows []Row
 
-	r.DB.Model(&model.Lead{}).
+	r.scopedLeads(c).
 		Select("player_country AS country, COUNT(*) AS count").
 		Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).
 		Group("player_country").
@@ -311,10 +305,10 @@ func (r *Router) statsFunnel(c *gin.Context) {
 	tr := parseTimeRange(c)
 	resp := funnelResp{}
 
-	r.DB.Model(&model.Lead{}).Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).Count(&resp.Created)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.Claimed)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusArchived, tr.Start, tr.End).Count(&resp.Archived)
-	r.DB.Model(&model.Lead{}).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.Active)
+	r.scopedLeads(c).Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).Count(&resp.Created)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.Claimed)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusArchived, tr.Start, tr.End).Count(&resp.Archived)
+	r.scopedLeads(c).Where("status = ? AND created_at BETWEEN ? AND ?", model.LeadStatusClaimed, tr.Start, tr.End).Count(&resp.Active)
 
 	if resp.Created > 0 {
 		resp.ClaimRate = float64(resp.Claimed) / float64(resp.Created) * 100
@@ -328,7 +322,7 @@ func (r *Router) statsFunnel(c *gin.Context) {
 		Count  int64
 	}
 	var dr durRow
-	r.DB.Model(&model.Lead{}).
+	r.scopedLeads(c).
 		Select("AVG(EXTRACT(EPOCH FROM (claimed_at - created_at))) AS avg_dur, COUNT(*) AS count").
 		Where("status IN ? AND created_at BETWEEN ? AND ?", []model.LeadStatus{model.LeadStatusClaimed, model.LeadStatusArchived}, tr.Start, tr.End).
 		Where("claimed_at IS NOT NULL").
@@ -370,7 +364,7 @@ func (r *Router) statsTopStaff(c *gin.Context) {
 	}
 	var rows []Row
 
-	q := r.DB.Model(&model.Lead{}).
+	q := r.scopedLeads(c).
 		Select("users.id AS user_id, users.real_name, users.username, users.role, departments.name AS dept_name, COUNT(DISTINCT leads.id) AS lead_count").
 		Joins("INNER JOIN users ON users.id = leads.creator_id").
 		Joins("LEFT JOIN departments ON departments.id = users.dept_id").
@@ -378,6 +372,12 @@ func (r *Router) statsTopStaff(c *gin.Context) {
 
 	if role != "" {
 		q = q.Where("users.role = ?", role)
+	}
+
+	// 排行只列可见范围内的用户:避免把范围外同事的姓名 + 业绩暴露出去
+	// (lead 可见不代表 creator 可见 —— B 主管认领了 A 员工的注册,不代表能看 A 员工名单)
+	if ids, restricted := r.visibleUserIDs(c); restricted {
+		q = q.Where("users.id IN ?", ids)
 	}
 
 	q.Group("users.id, users.real_name, users.username, users.role, departments.name").
@@ -429,14 +429,20 @@ func (r *Router) statsTopMaintainer(c *gin.Context) {
 	}
 	var rows []Row
 
-	r.DB.Model(&model.Lead{}).
+	q := r.scopedLeads(c).
 		Select(`users.id AS user_id, users.real_name, users.username, departments.name AS dept_name,
 			SUM(CASE WHEN leads.status = 'claimed' THEN 1 ELSE 0 END) AS active_count,
 			COUNT(leads.id) AS total_claimed`).
 		Joins("INNER JOIN users ON users.id = leads.claimed_by").
 		Joins("LEFT JOIN departments ON departments.id = users.dept_id").
-		Where("users.role IN ?", []model.Role{model.RoleBStaff, model.RoleBLead, model.RoleBManager}).
-		Group("users.id, users.real_name, users.username, departments.name").
+		Where("users.role IN ?", []model.Role{model.RoleBStaff, model.RoleBLead, model.RoleBManager})
+
+	// 排行只列可见范围内的用户:避免把范围外同事的姓名 + 业绩暴露出去
+	if ids, restricted := r.visibleUserIDs(c); restricted {
+		q = q.Where("users.id IN ?", ids)
+	}
+
+	q.Group("users.id, users.real_name, users.username, departments.name").
 		Order("active_count DESC, total_claimed DESC").
 		Limit(limit).
 		Scan(&rows)
@@ -473,7 +479,7 @@ func (r *Router) statsHourlyDistribution(c *gin.Context) {
 	}
 	var rows []Row
 
-	r.DB.Model(&model.Lead{}).
+	r.scopedLeads(c).
 		Select("EXTRACT(HOUR FROM created_at) AS hour, COUNT(*) AS count").
 		Where("created_at BETWEEN ? AND ?", tr.Start, tr.End).
 		Group("hour").

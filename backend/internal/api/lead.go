@@ -805,6 +805,12 @@ func (r *Router) leadMarkPaid(c *gin.Context) {
 		return
 	}
 
+	// 范围校验:只能标记可见范围内的注册(避免跨部门 / 跨级改别人的玩家)
+	if !r.canAccessLead(c, &lead) {
+		response.Forbidden(c, "无权标记该注册")
+		return
+	}
+
 	userID := middleware.GetCurrentUserID(c)
 	now := time.Now()
 
@@ -851,6 +857,12 @@ func (r *Router) leadUnmarkPaid(c *gin.Context) {
 			return
 		}
 		response.ServerError(c, "查询失败")
+		return
+	}
+
+	// 范围校验:只能取消可见范围内的注册
+	if !r.canAccessLead(c, &lead) {
+		response.Forbidden(c, "无权取消该注册的付费标记")
 		return
 	}
 

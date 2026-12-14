@@ -1,10 +1,12 @@
 package api
 
 import (
+	"errors"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"crm-backend/internal/middleware"
 	"crm-backend/internal/model"
@@ -185,6 +187,20 @@ func (r *Router) leadMarkLostManual(c *gin.Context) {
 		response.Forbidden(c, "仅 admin / 主管可手动标记流失")
 		return
 	}
+	// 范围校验:只能操作可见范围内的注册
+	var lead model.Lead
+	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.NotFound(c, "注册不存在")
+			return
+		}
+		response.ServerError(c, "查询失败")
+		return
+	}
+	if !r.canAccessLead(c, &lead) {
+		response.Forbidden(c, "无权操作该注册")
+		return
+	}
 	engine := service.NewFollowReminderEngine(r.DB)
 	if err := engine.ManualMarkLost(c.Request.Context(), uint(id)); err != nil {
 		response.ServerError(c, "标记失败")
@@ -203,6 +219,20 @@ func (r *Router) leadMarkActiveManual(c *gin.Context) {
 	role := middleware.GetCurrentRole(c)
 	if !role.IsManager() {
 		response.Forbidden(c, "仅 admin / 主管可手动标记激活")
+		return
+	}
+	// 范围校验:只能操作可见范围内的注册
+	var lead model.Lead
+	if err := r.DB.First(&lead, uint(id)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.NotFound(c, "注册不存在")
+			return
+		}
+		response.ServerError(c, "查询失败")
+		return
+	}
+	if !r.canAccessLead(c, &lead) {
+		response.Forbidden(c, "无权操作该注册")
 		return
 	}
 	engine := service.NewFollowReminderEngine(r.DB)

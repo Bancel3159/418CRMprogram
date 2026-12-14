@@ -72,13 +72,15 @@ E:\MyProject\418CRMprogram\
 │   │   ├── tauri.conf.json    # window / bundle / plugin 配置
 │   │   └── target/debug/crm-desktop-lead.exe
 │   └── scripts/dev-start.ps1 / dev-stop.ps1
-├── desktop-follow/            # 维护端(同 desktop-lead 结构)
+├── desktop-follow/            # 后端(同 desktop-lead 结构)
 ├── scripts/                   # 跨端验证脚本(2026-10-29 新增)
 │   ├── verify-window-controls.ps1  # 桌面端窗口功能端到端验证(拖动/缩放/最小化/最大化/关闭)
 │   ├── probe-ipc.js            # Tauri IPC ACL 探针(配 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS)
 │   ├── probe-dom.js            # CDP 量 DOM 几何(#app 位置/热区/滚动容器)
 │   ├── shot-window.ps1         # 桌面端窗口截图
-│   └── shot-web-sider.js       # 无头 Chrome 出 web 端侧栏展开/折叠两态截图
+│   ├── shot-web-sider.js       # 无头 Chrome 出 web 端侧栏展开/折叠两态截图
+│   ├── verify-field-center.js  # P18 字段中心:web 端 6 个页面列头断言 + 截图
+│   └── verify-desktop-field-center.js # P18 字段中心:follow/lead 端回归
 ├── shared/                    # 三端共享的类型(目前主要是文档/规范,代码复用不多)
 ├── docs/
 │   ├── REQUIREMENTS.md        # 业务需求 + ER 表设计
@@ -289,7 +291,7 @@ E:\MyProject\418CRMprogram\
 - 字段池覆盖:
   - player:lead_basic(9) + lead_aggregation(3) + lead_time(2) + follow_record(4) + order_summary(5) + extension.*(动态)
   - order:order_core(11) + order_time(4) + lead_joined(7) + order_meta(4) + raw_payload.*(动态)
-  - follow_player:维护端「我的玩家」独立配置,见 6.17.2
+  - follow_player:后端「我的玩家」独立配置,见 6.17.2
 - ⚠️ **列表列头用「已保存视图里的 label」,不是代码字段池的默认名** —— 改代码里的默认名不会自动生效,要在配置中心点「对齐默认显示名」,见 6.17.3
 
 ### 6.11 follow 端实时通知(P12 订单 / 玩家激活)
@@ -479,7 +481,7 @@ ew WebSocket() + 主动 send({type:'subscribe'})
   - 修掉两个隐患:follow WS 用 `location.host`(Tauri 打包后变 `tauri.localhost` 直接断)、web WS 写死 `:8080`(上反代就断)
 - **follow 端 Tauri 窗口圆角**:`decorations:false + transparent:true + shadow:false` + DWM `DWMWCP_ROUND` + 新建 `WindowControls.vue`(最小化/最大化/关闭 + CSS resize 边缘)
   - header 兼作拖拽区(`data-tauri-drag-region`),交互元素包 `.header-actions { -webkit-app-region: no-drag }`
-- follow 端侧栏品牌:只放「**海外**」徽标图标(不再有「后端 / 维护端」文字 —— 见 7.20),菜单项配内联 SVG 图标,收纳成 64px 时也能看到图标
+- follow 端侧栏品牌:只放「**海外**」徽标图标(不再有「后端 / 后端」文字 —— 见 7.20),菜单项配内联 SVG 图标,收纳成 64px 时也能看到图标
 - LeadDetail 展示「最后跟进 / 最后活跃」时间
 
 **权限分层实测(2026-10-29)**
@@ -534,7 +536,7 @@ ew WebSocket() + 主动 send({type:'subscribe'})
 - **登录页**(`web/src/views/Login.vue`):`reason=no_permission` 时弹提示;登录成功后再判一次 role,非 admin 直接登出
 - ⚠️ 主管 / 组长现在只能走 lead / follow 端,web 后台是纯 admin 面板
 
-### 6.17.2 配置中心新增「维护端玩家列表字段配置」
+### 6.17.2 配置中心新增「后端玩家列表字段配置」
 
 - 后端 `list_views.entity_type` 新增 **`follow_player`**(`model.ListViewEntityType`)
   - 字段池:`getFollowPlayerFieldPool()`(与 player 同源,含 extension.* 动态字段)
@@ -682,6 +684,361 @@ const list = (resp.data?.list || resp.data || []) as Game[]
 
 ---
 
+## 6.19 P18 字段中心(2026-11-05)
+
+**背景**:字段散在 6 个地方(Go model / Go 静态字段池 / extension_fields 表 / list_views 表 / 各页面写死的 columns / 各表单写死),
+客户改一个字段显示名要改代码重新编译,同一个字段在不同页面叫法还不一样。
+
+**用户拍板**:字段集固定(内置字段只能改显示名和开关,新增一律走扩展字段 JSONB),显示名继承注册表、视图可覆盖。
+
+### 6.19.1 三层架构
+
+```
+L1 字段注册表 field_definitions 表   ← 字段「是什么」:code/label/类型/分组/存储/语义键
+L2 视图编排 list_views 表            ← 字段「放哪」:选哪些、什么顺序、列宽、对齐
+L3 渲染引擎 web/src/components + utils ← 怎么显示:统一 formatter 派发
+```
+
+### 6.19.2 field_definitions 表
+
+关键列(完整定义见 `backend/internal/model/field_definition.go`):
+
+| 列 | 说明 |
+|----|------|
+| `code` + `entity` | 视角内唯一(部分唯一索引 `WHERE deleted_at IS NULL`,软删后可复用 code) |
+| `label` | 默认显示名 —— **全系统唯一真相源** |
+| `canonical_key` | 语义键,跨视角统一显示名用(如 `player_country` 同时对应 lead.player_country / player.latest_country / order.lead_player_country) —— **必须按「语义 + 值形态」一起分组**,见 6.19.11 |
+| `value_shape` | 值形态:`single` 单值 / `multi` 多值数组 / `id` 用户ID。**同义判定要语义键和值形态同时相同** |
+| `data_type` | text/textarea/number/date/datetime/select/bool/upload |
+| `formatter` | 渲染器,前端白名单在 `web/src/utils/formatters.ts` 的 `FORMATTERS` |
+| `storage` | `column`(实体列)/ `jsonb`(扩展字段)/ `derived`(聚合计算) |
+| `source_key` | 取数路径(后端给,前端照它取值,不用各页面自己猜) |
+| `builtin` | 内置字段不可删;`storage=jsonb` 的必然是扩展字段 |
+
+### 6.19.3 显示名继承链
+
+```
+视图 fields[].label(覆盖)  →  field_definitions.label  →  (同 canonical_key + 同 value_shape 组联动)
+```
+
+- 视图里 `fields` 只存 `code` + `width` + `align`(+ 可选的 label/formatter 覆盖值),**不存 label 副本**
+- 后端 `resolveViewFields()` 实时解析出最终显示名,前端直接用
+- 改 `field_definitions.label` 时勾「同步同义字段」→ 一次更新同 `canonical_key` **且同 `value_shape`** 的所有视角
+- 视图级覆盖只留个别场景用,「清除全部覆盖」一键回退继承
+
+### 6.19.4 视图维度扩展
+
+`list_views` 加了两列:`view_kind`(table/form/detail)+ `client`(web/lead/follow)。
+
+现有视图迁移后:
+
+| entity | kind | client | 说明 |
+|--------|------|--------|------|
+| player | table | web | 玩家列表(客户配过 17 列) |
+| order | table | web | 订单列表 |
+| follow_player | table | follow | 后端我的玩家 |
+| lead | table | web | **注册列表**(新增,原来写死在 ListPanel.vue) |
+| lead | table | web | **对接池**(新增,原来写死在 PoolPanel.vue,非默认视图) |
+
+⚠️ 同一 `(entity, kind, client)` 下只允许一个默认视图 —— 迁移里有 `ensureSingleDefaultView()` 兜底。
+「注册列表」和「对接池」同属 `(lead,table,web)`,所以按 `name` 精确取:`GET /field-context?...&name=对接池`。
+
+### 6.19.5 API
+
+```
+GET    /api/v1/field-definitions?entity=lead[&enabled=true][&in_forms=true]   任意登录用户可读
+GET    /api/v1/field-definitions/:id                                          admin
+GET    /api/v1/field-definitions/:id/usage                                    admin,反查被哪些视图引用 + 同语义字段
+POST   /api/v1/field-definitions                                              admin,只允许建扩展字段(jsonb)
+PUT    /api/v1/field-definitions/:id                                          admin,支持 sync_canonical
+DELETE /api/v1/field-definitions/:id                                          admin,内置字段拒删;有数据在用也拒删
+POST   /api/v1/field-labels/restore-defaults                                 admin,恢复出厂显示名
+GET    /api/v1/field-context?entity=X&view_kind=Y&client=Z[&name=N]          任意登录用户,一次返回视图+字段
+```
+
+⚠️ 恢复出厂显示名另开 `/field-labels` 前缀 —— **gin 不允许静态段与 `:id` 通配同层**,同层会 panic。
+
+### 6.19.6 前端
+
+```
+web/src/utils/formatters.ts        formatter 派发(收编 Players.vue / orders/List.vue 两份重复实现)
+web/src/composables/useFieldView.ts  拉 field-context → 产出 naive-ui columns
+web/src/views/system/FieldLibrary.vue 字段库
+web/src/views/system/ViewConfig.vue   视图编排(合并原 3 个 ViewConfig)
+web/src/components/ListViewEditor.vue  改成「继承 / 覆盖」两态
+```
+
+取值统一走 `source_key`:后端给路径(`game.code`、`lead.creator`、`latest_username`),前端 `getByPath()` 取值,
+取到对象自动取 `real_name || username`。所以**新增字段不用改前端取数逻辑**。
+
+### 6.19.7 配置中心重组
+
+6 个平铺 tab → 4 个:
+
+```
+字段库    ← 字段定义,改一处全端生效
+视图编排  ← 哪些字段、放哪、什么顺序
+字典管理  ← 字典 + 货币
+```
+
+旧 tab 名做了兼容映射(`extension`→`fields`,`player-view`/`follow-player-view`/`order-view`→`views`)。
+
+### 6.19.8 扩展字段已并入注册表
+
+`lead_extension_fields` 表**退役**(保留不删,仅供读旧数据):
+`/lead-extension-fields` 那组路由改为读写 `field_definitions`(storage=jsonb),响应格式不变 → **desktop-lead 提交表单零改动**。
+
+修掉一个既有 bug:旧表 `options` 声明成 `map[string]interface{}`,但前端一直按 JSON **数组**提交,
+Go 反序列化直接报错 —— **带自定义候选项的扩展字段从来就存不进去**。新注册表用 `JSONList`(数组)已修复。
+
+### 6.19.9 迁移做了什么(`go run ./cmd/migrate/` 幂等)
+
+1. 建 `field_definitions` 表 + `list_views` 两列
+2. 出厂字段写入注册表(缺失才插,**不覆盖客户改过的显示名**)
+3. 旧 `lead_extension_fields` 数据搬进注册表
+4. 清洗 `builtin` 误标(见下)
+5. **修复损坏的视图名** —— 7.22 那个 PowerShell JSON bug 把三个视图的 name 写成了 `????`,label 后来被「对齐默认显示名」修回来了但 name 没修,这里自动识别(`isCorruptedName`)并改回「默认视图」
+6. 视图 label 副本收敛:与出厂一致的删掉(改为继承),客户特意改过的保留为视图级覆盖
+7. `source`/`formatter` 从视图里移除,统一由注册表提供
+8. 修正 `follow_player` 视图的 `client`(历史全是 web)
+9. 同维度只留一个默认视图
+
+### 6.19.10 本轮验证脚本
+
+- `scripts/verify-field-center.js` —— web 端 6 个页面(玩家/订单/注册列表/对接池/字段库/视图编排)列头断言 + 截图,
+  另含字段库「编辑弹窗 / 使用于弹窗」深验(按 code 单元格精确匹配行,避免 `creator_name` 命中 `creator_names`)
+- `scripts/verify-desktop-field-center.js` —— follow 端(我的玩家 17 列 + 对接池 5 卡片)+ lead 端(新注册表单 4 卡片 13 字段)
+
+用法:`node verify-field-center.js http://127.0.0.1:9333 <outDir>`(需先起 headless Chrome `--remote-debugging-port=9333`)。
+
+### 6.19.11 语义键必须按「语义 + 值形态」分组(2026-11-05)
+
+**问题**:用户看字段库发现「前端GS」有 5 个(`creator_names` / `creator_id` / `creator_name` / `lead_creator` / `creator_names`),
+「后端GS」也一堆,分不清哪个是哪个。
+
+**根因**:① 出厂 seed 把不同语义的字段挂到了同一个 `canonical_key`;② **同语义但值形态不同的字段也挂在同一组**。
+
+**修法**:加 `value_shape` 列(single/multi/id),同义判定改为 `canonical_key` **且** `value_shape` 同时相同。
+以「前端GS」为例,拆成三组:
+
+| 语义键 | 值形态 | 成员 | 含义 |
+|--------|--------|------|------|
+| `creator` | single | `lead.creator_name`、`order.lead_creator` | 一条注册单的前端GS姓名 |
+| `creator_names` | multi | `player.creator_names`、`follow_player.creator_names` | 一个玩家被多个GS提交过 → 姓名数组 |
+| `creator_id` | id | `lead.creator_id` | 提交人的用户ID |
+
+「后端GS」同理(`claimer` / `claimer_names` / `claimed_by_id`),
+`lead.released_by`(**释放人**)独立成 `released_by` —— 「释放人 ≠ 后端GS」,不许挂 `claimer` 组。
+
+**配套规则**
+
+- **显示名消歧**:ID 类字段显示名加「 ID」后缀(`前端GS ID` / `后端GS ID` / `释放人 ID`),
+  否则同一视角会出现两个同名列。改显示名走 `applyLabelDisambiguations()` —— **只在当前 label == 旧出厂值时才改**,
+  客户改过的显示名不冲。
+- **seed 只校正结构元数据**:`seedFieldDefinitions()` 缺失才插;已存在的**只校正 canonical_key / value_shape**,
+  绝不覆盖 label。
+- **同义同步按更新后的值算**:编辑弹窗里同时改语义键和值形态时,同步要用更新后的 canonical_key + value_shape,
+  否则会打到旧分组(见 `fieldDefinitionUpdate`)。
+- `/field-definitions/:id/usage` 的同义组查询同样带 `value_shape` 条件。
+- 字段库界面加了「值形态」列和「N 视角同义」标记 —— 字段库是客户唯一入口,必须自解释。
+
+### 6.19.12 同义组的出厂显示名必须统一(2026-11-05)
+
+**问题**:同一 `canonical_key` + `value_shape` 的字段组里,出厂显示名各叫各的 ——
+`player_country` 组有「国家 / 注册国家」,`player_username` 组有「社交平台用户名 / 玩家名 / 注册用户名」,
+`lead_status` 组有「状态 / 最新注册状态」,共 7 组不一致。
+于是「显示名在这里改一次,所有页面同步生效」**是假的** —— 同义字段得手动逐个改。
+
+**修法**:出厂显示名按「同一个东西只有一个名字」重划,seed 与 DB 同步改。
+选名规则:
+
+1. **少数派更准确时采纳少数派** —— `game_code` 装的是代码字符串,lead 视角叫「游戏代码」更准,4 个视角统一用它;
+   `player_username` 是社交平台账号(与 `player_game_name`「玩家角色名」= 游戏内角色名是两个东西),统一叫「社交平台用户名」。
+2. **多数派且泛化词要消歧** —— `lead_status` 两边各一半,「状态」太泛、「最新注册状态」太啰嗦,统一叫「注册状态」。
+3. **视角冗余前缀去掉** —— order 视角「关联注册」组的 7 个字段本来就带「注册」前缀
+   (注册国家/注册区服/注册目标/注册前端GS/注册后端GS/注册用户名/注册玩家名),
+   分组名已经叫「关联注册」,再带前缀纯属重复,去掉后与 lead 视角完全同名。
+
+**落地方式**
+
+- seed(`backend/internal/api/field_pool.go`)改 15 处 `Label`
+- 迁移(`labelDisambiguations`)加 13 条 `From → To`,**只在当前 label == 旧出厂值时才改**,
+  客户自己改过的显示名不动 —— 同一张表已用于 ID 后缀消歧
+- 「恢复出厂显示名」读的就是 seed,所以恢复出来的也是统一后的名字,不会回退
+
+**校验口径**(改完必查):同义组内 `count(distinct label)` 必须全为 1。
+
+```sql
+select canonical_key, value_shape, count(distinct label) as kinds
+from field_definitions where deleted_at is null and canonical_key <> ''
+group by 1,2 having count(distinct label) > 1;
+```
+
+⚠️ 视图里的 `fields[].label` 副本必须保持为空(全部继承注册表),否则视图级覆盖会盖掉统一后的名字。
+`migrateViewLabelsToRegistry()` 只删「与出厂一致」的副本,**不会**往注册表写。
+
+### 6.19.13 视图是一等公民:数据表 → 视图 → 字段(2026-11-06)
+
+**问题**:用户反馈「每一个功能都有视图,如默认视图或有其他的」—— 视图编排页当时只有
+「一个下拉框 + 一个编辑器」,视图本身像配置项而不是对象:
+
+- 5 个视图挤在一个下拉里,名字还都叫「默认视图」(3 个同名,分属不同数据表)
+- **不能新建 / 复制 / 重命名 / 删除 / 设默认** —— 后端 API 早就齐了
+  (`POST /list-views`、`/:id/duplicate`、`/:id/set-default`、`DELETE /:id`),
+  前端 `listViewApi` 只包了 get/list/update/setDefault,**没接 create/duplicate/delete**
+- 非默认视图配了也没地方用 —— 列表页没有视图切换器
+- 字段库「使用于」只能**看**哪个视图引用了字段,不能**加**进去
+
+**改法**(后端 API 不用动,只补前端)
+
+```
+配置中心 → 视图编排
+┌ 数据表 [玩家表 ▾]  [+ 新建视图] ────────────────────────┐
+│ ┌ 视图列表(左) ────────┐ ┌ 字段编排(右) ───────────────┐ │
+│ │ 默认视图 默认 web 17列 │ │ 已配置字段(上下箭头排序)   │ │
+│ │  重命名 设默认 复制 删除│ │ 可用字段池(点 + 加入)      │ │
+│ └──────────────────────┘ └────────────────────────────┘ │
+```
+
+- 左栏按**数据表**(`entity_type`)分组,右侧编排选中视图的字段
+- 每个视图行:重命名 / 设默认 / 复制 / 删除
+  - 系统视图(`is_system`):删除按钮置灰,**但允许改名**(后端 `listViewUpdate` 本来就允许)
+  - 默认视图:「设默认」置灰
+- 新建视图:选数据表 / 归属端 / 类型 / **字段来源(复制某个已有视图当模板)** / 是否默认
+- `ListViewEditor` 新增 `viewId` prop —— 之前只能用 `getDefault(entity, name)`,
+  拿不到非默认视图;现在按 ID 取(`GET /list-views/:id`)
+
+**字段库「使用于」改成双向**:列出该实体下的全部视图,每个一行「加入 / 移除」——
+加入 = 往 `view.fields` 追加 `{code, width, align}`,移除 = 删掉该 code,直接 `PUT /list-views/:id`。
+新增字段显示名仍继承字段库(不存 label 副本)。
+
+**前端 API 补齐**(`web/src/api/modules.ts` 的 `listViewApi`):
+
+```ts
+create(data)        // POST /list-views
+duplicate(id)       // POST /list-views/:id/duplicate  后端自动加「副本」后缀
+deleteView(id)      // DELETE /list-views/:id
+```
+
+⚠️ 命名用 `deleteView` 而不是 `remove` —— `remove` 会撞 axios/http 封装里的同名字段。
+
+**验证**:`scripts/verify-field-center.js` 新增三段闭环
+(字段库 加入/移除 互切、视图编排 新建→删除、视图编排 结构断言)。
+
+### 6.19.14 列表页视图切换器 + 视图筛选器(2026-12-08 已做,见 6.19.16)
+
+原待办,2026-12-08 用户拍板「都可以加」后落地,细节见 6.19.16:
+
+1. **列表页视图切换器** —— 玩家列表 / 订单列表 / 注册列表 / 我的玩家 顶部加视图下拉,切了换字段组合 + 筛选 + 排序。
+2. **视图带筛选器 / 排序器** —— `list_views` 加 `filters` / `sorts` JSONB,列表接口按 `view_id` 套用。
+
+### 6.19.15 字段库改成「按字段概念 + 行内勾选」(2026-11-16)
+
+**用户反馈两条**:
+1. 「在配置中心我看到了很多 ID 相同的字段,这些不清楚是哪里的」——
+   字段库按 `entity + code` 平铺 102 行,「玩家 ID」在 4 张表里各占一行,客户分不清谁是谁。
+2. 「编辑和使用于这两个按钮没有反应 / 表达方式不符合人机工程直觉」——
+   实际诉求是:**像表格里点列的显示/隐藏一样直观**,别弹窗。
+
+**解法(配置侧,后端 API 基本没变)**:
+
+- **按字段概念分组**(默认)—— 一行 = 一个「语义键 + 值形态」组 = 同一个东西的各视角取值。
+  102 个字段落点 → **60 行**。「玩家 ID」只占一行,「在哪些数据表」列列出 4 个数据表 tag。
+  另留「按数据表」平铺模式(102 行,带 code / 类型 / 值形态 / 存储)。
+- **新增 `description` 列**(白话说明)—— `field_definitions` 加列,出厂按 60 个语义组各写一句
+  「这个字段是什么」,客户可改。解决「不知道哪个是哪个」。
+  出厂说明表在 `backend/internal/api/field_description.go`,键 = `canonical_key::value_shape`。
+- **显示名就地编辑** —— 点字段名变输入框,回车/失焦保存,Esc 取消。
+  走 `PUT /field-definitions/:id` + `sync_canonical: true` → **整组同义字段一次同步**(后端已支持 label + description 两条同步)。
+- **「使用于」改成行内勾选** —— 每行直接把可用的视图渲染成复选框:
+  `☑ 注册列表  ☑ 对接池  ☐ 玩家列表`。勾上 = 该字段在这个列表显示,取消 = 隐藏。
+  直接写 `view.fields`(追加/删除 `{code,width,align}`),**不存 label 副本**。
+  该数据表没有这个字段的视图不渲染(灰显反而占地方)。
+- **视图友好名** —— DB 里叫「默认视图」,界面显示成「玩家列表 / 订单列表 / 我的玩家」
+  (`VIEW_BASE` 映射表),客户认的是页面不是技术名。**没改 DB 里的视图名**。
+
+**顺带修掉的渲染坑**:
+- `lead.game_id` 的 `source_key` 之前是空的 → 列表渲染成原始 ID(`11`)。
+  改成 `"game"` → 显示游戏名(`PUBG Mobile 吃鸡`)。
+  seed 的校正集新增一条:**出厂有 source_key 且当前为空时补上**(客户设过的不动)。
+- `field_definitions.description` 新列对老行是 **NULL 不是 ''** ——
+  迁移里写 `WHERE description = ''` 一条都匹配不到,必须写 `(description IS NULL OR description = '')`。
+
+**验证脚本**:`scripts/verify-field-center.js` 的 2.1 / 2.3 段全部重写
+(旧版依赖已删除的「编辑」「使用于」弹窗 + `.usage-view-row` 类名)。
+新增断言:就地改名闭环(改名→行内文字变新名→改回原名)、行内勾选闭环
+(`before:false → after:true`)、高级弹窗含值形态/语义键。
+行定位改用**首列 startsWith**(首列是「字段名 + N 处」标签,不能全等匹配)。
+
+### 6.19.16 多维表格落地:视图切换器 + 视图自带筛选/排序(2026-12-08)
+
+用户拍板:「视图切换器你来判断要不要加」+「视图筛选/排序可以加」+
+「玩家角色名在玩家表视图里没有,需要加」。
+
+#### A. 玩家角色名进玩家表(第 3 条)
+
+- **后端**:`PlayerSummary` 加 `latest_player_game_name`;`playerList` 的聚合 SQL
+  重写成 `leads_filtered` CTE → `agg` 聚合 → `LEFT JOIN LATERAL`(订单聚合 / 最后跟进)三层。
+  - **顺带干掉了每行 4 次的 N+1 查询**(订单数 / 已付订单 / 金额 / 最后跟进原来逐行查)
+  - 顺带补上 `first_paid_at` / `last_paid_at`(字段注册表里本来就有,API 一直没返回 → 列永远是「—」)
+- **字段注册表**:player / follow_player 两个 entity 各加一条
+  `{code: "player_game_name", canonical_key: "player_game_name", source_key: "latest_player_game_name"}`
+  —— **code 跟 lead 视角同名**(跨 entity 允许),`source_key` 指向 API 真实字段名。
+  进了同一个语义组 → 字段库「玩家角色名」一行标出 **4 张表**:注册表 / 玩家表 / 后端表 / 订单表。
+- **视图**:player / follow_player 默认视图补这一列。
+  ⚠️ 视图种子只在「视图不存在」时才写 —— 老环境的视图不会跟着更新,
+  所以迁移里加了 `ensureSystemViewsHaveField(entity, field, after)`(只动 `is_system=true` 的视图)。
+- **follow 端渲染坑**:follow 端自己的 `getRaw(row, code)` **不看 source_key**,
+  直接用 code 取值 → `player_game_name` 永远取不到。改成 `getRaw(row, f.source_key || code)`。
+
+#### B. 视图自带筛选 / 排序
+
+- **数据模型**:`list_views` 加 `filters` / `sorts` 两列 JSONB
+  - `filters = [{code, operator, value}]`,`sorts = [{code, order}]`(order: asc/desc)
+- **规则引擎**:`backend/internal/api/view_rules.go`(新文件)
+  - 每个 entity 一张「字段 → SQL 表达式」映射表(`leadFieldExprs` / `orderFieldExprs` / `playerFieldExprs`)
+  - **配置里不可能塞进 SQL 注入面** —— 规则只引用字段库的 code,SQL 由后端映射表决定
+  - 映射表里没有的字段(多值名单 / 货币列表)**不可筛不可排**,前端也不给选项
+  - 运算符:文本 contains/not_contains/starts_with/eq/ne/empty/not_empty;
+    数字 eq/ne/gt/gte/lt/lte/between/empty/not_empty;
+    日期 on/before/after/between/eq;布尔 is_true/is_false
+- **生效方式**:列表接口收 `view_id` query 参数 → 按该视图的 entity 取规则 → 改写查询
+  - **只在带了 `view_id` 时才套用规则** —— 没带 = 沿用原行为,不会因为「默认视图配了筛选」突然改掉老页面结果
+  - `playerList` 走裸 SQL:筛选 / 排序都作用在**聚合后的玩家行**上(跟用户肉眼看到的行一致)
+  - `leadList` / `poolList` / `orderList` 走 GORM:`applyViewFiltersGORM` / `buildSortSQL`
+  - **总数也要套用筛选**(否则分页器显示的条数不对)——
+    player 的 count 用同一个 inner SQL 包一层 `SELECT COUNT(*) FROM (...) AS t`
+- **新接口**:`GET /list-views/filterable-fields?entity_type=X` → 可筛可排的字段 + 显示名 + 类型
+  - 没有注册表条目的字段(如 player 的 `game_id` / `latest_player_age`)用兜底显示名
+- **前端**:`ListViewEditor.vue` 加「筛选条件(只看哪些行)」「排序(按什么排)」两张卡片
+  - 字段下拉来自 `filterable-fields`;条件下拉**按字段类型变**(数字没有「包含」)
+  - 保存时 filters / sorts 跟 fields 一起 PUT;`dirty` 判定含这两项
+
+#### C. 视图切换器
+
+- **新组件**:`web/src/components/ViewSwitcher.vue` + `desktop-follow/src/components/ViewSwitcher.vue`
+  - **只有一个视图时显示成标签**(下拉框没什么可切的),保证客户看得见「视图」这回事
+- **`useFieldView` 升级**:拉该数据表下全部视图 → 挑生效的
+  (钉死 `name` > localStorage `crm_view_{entity}_{kind}_{client}` > `is_default` > 第一个)
+  → 暴露 `views / viewId / filters / sorts / setView()`
+- **页面接入**:玩家列表 / 订单列表 / 注册列表 / follow 我的玩家
+  - 切视图后 `view_id` 跟着变 → 列表接口重拉(筛选 / 排序跟着生效)
+  - **注册对接池不接切换器** —— 它有自己的 tab,视图钉死为「对接池」
+  - 注册列表的切换器 **排除「对接池」**(`exclude: ['对接池']`),其余注册表视图都能切
+- **视图友好名统一抽到** `web/src/utils/viewNames.ts`(`VIEW_BASE` / `viewFriendlyName` / `entityLabel` / `clientLabel`)
+  —— 字段库和切换器共用一份,别各写各的
+
+#### 验证
+
+- 新脚本 `scripts/verify-view-switch.js`(headless Chrome + CDP):
+  编排页两张卡片存在 → 建带筛选/排序的视图 → 编排页回显规则 →
+  玩家列表切换器 → 切过去列头变 3 列 → 行数变少 → 金额降序 → 无金额 < 100 的行 →
+  订单/注册列表有切换器、对接池没有 → 字段库「玩家角色名」标 4 张表 → follow 端有切换器且列头含玩家角色名
+- 回归:`verify-field-center.js` / `verify-desktop-field-center.js` 全绿
+- `vue-tsc --noEmit` web + follow 两端 EXIT=0;`go build ./...` EXIT=0
+
+---
+
 ## 7. 踩过的坑(下次别再栽)
 
 ### 7.1 Rust 改动后必须手动 cargo build
@@ -701,7 +1058,7 @@ const list = (resp.data?.list || resp.data || []) as Game[]
 | Go 后端 | **8080** | `backend/scripts/dev-start.ps1` |
 | web 主管后台 | **5273** | 原 5173 |
 | desktop-lead 前端提交 | **5274** | 原 5174 |
-| desktop-follow 维护端 | **5275** | 原 5175 |
+| desktop-follow 后端 | **5275** | 原 5175 |
 
 **为什么从 517x 迁到 527x**:Windows 排除端口范围(Hyper-V / WSL / Docker Desktop 自动保留)`5041-5240` 把 5173/5174/5175 全吞了,Vite bind `0.0.0.0` 时报 `EACCES: permission denied`。
 - 查命令:`netsh interface ipv4 show excludedportrange protocol=tcp`
@@ -1038,6 +1395,68 @@ Invoke-RestMethod -Uri $uri -Method Put -Headers $h `
 排查这类"Network Error"最快的办法:在页面里 hook `XMLHttpRequest.prototype.open/send`,
 把 `send` 的 body 类型(`FormData`)、以及 `load/error/abort/timeout` 事件全打出来 —— 比猜快得多。
 
+### 7.25 GORM `default:true` + bool 会把 false 写成 true(2026-11-05)
+
+**症状**:新建的扩展字段被标成 `builtin=true`,于是「内置字段不可删除」的校验把它挡住,删不掉。
+
+**根因**:7.23 说的是 string;**bool 更隐蔽** —— `Builtin bool \`gorm:"not null;default:true"\``,
+Go 侧写 `Builtin: false` 时 GORM 认为是零值、直接跳过该字段,交给 DB 填 `true`。
+
+**正解**:**bool 字段不要写 `default:true`**。要默认值就在创建代码里显式赋值,
+tag 只留 `not null`(DB 列上的 default 保持不变,GORM 会显式写入 Go 的值)。
+
+⚠️ 修复后历史脏数据要清洗 —— 迁移里 `correctBuiltinFlags()` 把 `storage=jsonb` 的记录统一置 `builtin=false`。
+
+### 7.26 gin 不允许静态段与 `:id` 通配同层(2026-11-05)
+
+`fieldDefs.GET("/:id", ...)` 和 `fieldDefs.GET("/restore-defaults", ...)` 同层会 panic:
+`path segment conflicts with existing wildcard ':id'`。
+
+**正解**:批量动作另开前缀(`/field-labels/restore-defaults`),或用子路径(`/field-definitions/:id/usage` 这种多段是安全的)。
+
+### 7.27 编辑工具认行尾:前端源码是 CRLF,Go 源码是 LF(2026-11-05)
+
+- `web/src` / `desktop-*/src` 的 `.ts` / `.vue` 工作区是 **CRLF**
+- `backend/**/*.go` 是 **LF**
+
+按 LF 写 `old_string` 去匹配 CRLF 文件会**静默匹配失败**(工具报 "Could not find the exact text"),
+很容易误判成「内容不一样」然后改错地方。
+
+**正解**:批量改前端前先把 `.ts`/`.vue` 统一转 LF,改完再转回 CRLF(保留各自 BOM 状态);
+或者用 PowerShell 按行号删改(`[IO.File]::ReadAllLines` + 数组切片 + `WriteAllText`),
+行号操作不受行尾影响、更稳。
+
+⚠️ 转回时保留每个文件原本的 BOM 状态:`web/src/api/modules.ts` 等 `.ts` **没有 BOM**,
+但 `.vue` **有 BOM**(用 `UTF8Encoding($true)` 写 `.vue`、`UTF8Encoding($false)` 写 `.ts`)。
+
+### 7.28 重写组件时把模板删了,按钮点了没反应(2026-11-06)
+
+**症状**:用户报「字段库的编辑和使用于这两个按钮没有反应」—— 但脚本化点击是好的。
+
+**根因**:上一轮用 `write` 整体重写 `FieldLibrary.vue` 时,**只写了表格和 script,
+把三个弹窗的模板一起弄丢了**。于是:
+
+- 按钮还在(`openEdit` / `openUsage` 也在,`showEdit.value = true` 也执行了)
+- 但模板里没有 `<n-modal>`,`show` 变成 true 也渲染不出东西 → **点了毫无反应**
+
+**为什么难发现**:脚本用 CDP 跑的是**新代码**(每次都重新 `Page.navigate`),
+用户的浏览器标签页可能还挂着**旧 bundle**,两边行为不一致。
+
+**排查顺序**(下次照这个来,别急着改代码):
+
+1. 先在用户**真实浏览器**里点一次复现(内置 Browser 面板能直接点)
+2. `reload` 一次再点 —— 还不行就是真 bug
+3. reload 后好了 → 就是**用户标签页的 bundle 是旧的**,让用户刷新,不是代码问题
+4. 再不行才去看组件模板 / import
+
+**教训**:整体重写 `.vue` 时,**模板和 script 必须成对改**。
+新增交互要同步补模板(`<n-modal>` / `<n-form>` / `NDivider` 等组件还得补 import,
+漏 import 只会报「Failed to resolve component」警告,不崩但也不渲染)。
+
+⚠️ 另一个坑:`vue-tsc --noEmit` 只在**类型**层面检查,
+「模板引用了没导入的组件」它会报 TS 错误,但**运行时只是警告**——
+所以类型过了 ≠ 交互能跑,必须真点一次。
+
 ---
 
 ## 9. 测试数据约定
@@ -1105,4 +1524,4 @@ docker exec crm-postgres psql -U crm -d crm_db -c "\dt"
 
 ---
 
-**最后更新**:2026-11-05 · P17 币种注册表(currencies 表)+ 金额去 ¥/CNY + 订单/玩家列表加「货币」列(6.18.1~6.18.2)· 上传模板全量字段映射 + entity_type(order/player)· 游戏管理新增「玩家上传模板」tab · 配置中心新增「货币管理」tab · 玩家手动导入页(6.18.3~6.18.4)· 修掉「新建上传模板 500(created_by 外键)」等三个真 bug(6.18.5)· 新坑:PowerShell JSON 编码毁 label(7.22)/ GORM default 吃零值(7.23)/ CDP 传文件路径(7.24)。前一轮:web 端收紧为纯 admin + 维护端玩家列表字段配置 + 玩家列表筛选与年龄(6.17)。
+**最后更新**:2026-12-08 · **P19 多维表格落地**(6.19.16):列表页加**视图切换器**(玩家/订单/注册列表/后端「我的玩家」,单视图时显示成标签保证可见,切换后列 + 筛选 + 排序一起换);`list_views` 加 **filters / sorts** 两列,新增 `backend/internal/api/view_rules.go` 规则引擎(每个 entity 一张「字段 → SQL 表达式」映射表,配置里塞不进 SQL;列表接口收 `view_id` 才套用规则,总数也跟着筛);`ListViewEditor` 加「筛选条件」「排序」两张卡片;**玩家角色名进玩家表**(`PlayerSummary.latest_player_game_name`,玩家聚合 SQL 重写成 CTE + LATERAL,顺带干掉每行 4 次的 N+1 查询并补上 `first_paid_at`/`last_paid_at`);视图友好名统一抽到 `web/src/utils/viewNames.ts` · 前一轮:**P18.3 字段库改多维表格形态**(6.19.15):字段库按「语义键+值形态」分组(102 个落点 → 60 行,「玩家 ID」只占一行 + 标出在哪 4 张表);新增 `field_definitions.description` 白话说明列(出厂 60 条,解决「一堆同名字段分不清」);显示名改成**点一下就地改**(整组同义字段一次同步);「使用于」改成**行内视图复选框**(勾上=该列表显示/取消=隐藏,直接写 view.fields);视图友好名映射(「默认视图」→ 玩家列表/订单列表/我的玩家);顺带修 `lead.game_id` 在列表渲染成原始 ID 的坑(source_key='game' → 显示游戏名) · 前一轮:**P18.2 视图升为一等公民**(6.19.13):视图编排改成「数据表 → 视图 → 字段」三层,补齐视图新建/复制/重命名/删除/设默认(后端 API 早就齐了,是前端没接 —— 见 6.19.13);字段库「使用于」从只读改成双向,可把字段直接加入/移出任意视图的字段池;`ListViewEditor` 加 `viewId` prop(之前只能取默认视图,拿不到非默认视图);新增坑 7.28(重写组件时把弹窗模板弄丢 → 按钮点了没反应,教训:先在用户真实浏览器里点一次,reload 后好了就是用户 bundle 旧)· 待办 6.19.14:列表页视图切换器 + 视图筛选器(多维表格体验的另一半,等用户拍板) · 前一轮:P18.1 字段语义键重划 + 同义组标签统一(6.19.11 / 6.19.12):字段库加 `value_shape`(单值/多值/ID)列,同义判定改为「语义键 + 值形态」同时相同 —— 修掉「前端GS/后端GS」在字段库里有 5 个且含义不清的问题(ID / 名字 / 多值列表拆成三组,`released_by` 释放人独立),ID 类显示名加「 ID」后缀消歧;7 个同义组的出厂显示名统一(order 视角「关联注册」组去掉冗余「注册」前缀,`game_code`→游戏代码,`latest_username`→社交平台用户名,`lead_status`→注册状态),让「改一处全端生效」真正成立 · 更前:P18 字段中心(6.19):新增 `field_definitions` 表做字段定义唯一真相源 + `list_views` 加 view_kind/client 维度 + 显示名继承链 + 配置中心重组为「字段库/视图编排/字典管理/货币管理」+ 公共 formatters.ts + 扩展字段并入注册表 · P17 币种注册表 + 上传模板字段映射全量化 + 玩家手动导入页(6.18)。

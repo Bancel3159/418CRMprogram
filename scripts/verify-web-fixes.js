@@ -5,7 +5,7 @@
 //
 // 覆盖:
 //   1. 配置中心 → 玩家列表字段配置:代码默认名列 + 「对齐默认显示名」+ 保存
-//   2. 配置中心 → 维护端玩家列表字段配置 tab 存在
+//   2. 配置中心 → 后端玩家列表字段配置 tab 存在
 //   3. 玩家列表:是否付费 / 前端GS / 后端GS 三个新查询条件 + 表头跟随配置
 //   4. 玩家详情抽屉:年龄字段在位、「首次 lead」那一行已去掉
 //   5. 订单手动导入页:游戏下拉能拉到游戏管理里的游戏
@@ -108,7 +108,7 @@ function check(name, ok, detail) {
     const t = [...document.querySelectorAll('.n-tabs-tab')].map(x => x.textContent.trim());
     return t;
   })()`);
-  check('配置中心 tab 含「维护端玩家列表字段配置」', tabs.some(t => t.includes('维护端玩家列表字段配置')), JSON.stringify(tabs));
+  check('配置中心 tab 含「后端玩家列表字段配置」', tabs.some(t => t.includes('后端玩家列表字段配置')), JSON.stringify(tabs));
 
   const cols = await evalJs(c, `(() => {
     const ths = [...document.querySelectorAll('.n-data-table-thead th')].map(th => th.textContent.trim());
@@ -165,7 +165,7 @@ function check(name, ok, detail) {
   check('保存后不再显示「有未保存改动」(dirty 计算修正)', afterSave.stillDirty === false, JSON.stringify(afterSave));
   await shot(c, 'web-config-player-view.png');
 
-  // 维护端 tab
+  // 后端 tab
   await goto(c, APP + '/system/config?tab=follow-player-view');
   const followTab = await evalJs(c, `(() => {
     const rows = [...document.querySelectorAll('.n-data-table-tbody tr')];
@@ -174,7 +174,7 @@ function check(name, ok, detail) {
       firstRow: rows[0] ? [...rows[0].querySelectorAll('td')].map(td => td.textContent.trim()) : []
     };
   })()`);
-  check('维护端玩家列表字段配置可编辑(有已配置字段)', followTab.rowCount > 0, JSON.stringify(followTab));
+  check('后端玩家列表字段配置可编辑(有已配置字段)', followTab.rowCount > 0, JSON.stringify(followTab));
   await shot(c, 'web-config-follow-player-view.png');
 
   // ========== 2. 玩家列表 ==========

@@ -206,7 +206,7 @@ function check(name, ok, detail) {
   await goto(c, APP + '/system/config?tab=currency');
   const cfgTabs = await evalJs(c, `(() => [...document.querySelectorAll('.n-tabs-tab')].map(x => x.textContent.trim()))()`);
   check('配置中心 tab 含「货币管理」', cfgTabs.some(t => t.includes('货币管理')), JSON.stringify(cfgTabs));
-  check('配置中心 tab 仍含「维护端玩家列表字段配置」', cfgTabs.some(t => t.includes('维护端玩家列表字段配置')), JSON.stringify(cfgTabs));
+  check('配置中心 tab 仍含「后端玩家列表字段配置」', cfgTabs.some(t => t.includes('后端玩家列表字段配置')), JSON.stringify(cfgTabs));
 
   const curTable = await evalJs(c, `(() => {
     const ths = [...document.querySelectorAll('.n-data-table-thead th')].map(th => th.textContent.trim());

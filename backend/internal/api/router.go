@@ -34,7 +34,7 @@ func NewRouter(cfg *config.Config, db *gorm.DB, rdb *redis.Client, hub *ws.Hub, 
 
 	r := gin.New()
 	r.Use(gin.Recovery())
-	r.Use(middleware.CORS())
+	r.Use(middleware.CORS(cfg.CORS.Origins))
 	r.Use(middleware.Logger())
 
 	jwtMgr := jwt.NewManager(cfg.JWT.Secret, cfg.JWT.AccessTokenTTL, cfg.JWT.RefreshTokenTTL)
@@ -60,9 +60,14 @@ func (r *Router) setupRoutes() {
 	// 健康检查
 	r.GET("/health", r.healthCheck)
 
-	// 静态文件服务（uploads）
+	// 上传文件下载(截图 / 模板示例)
+	//
+	// ⚠️ 之前是 `r.Static("/uploads", "./uploads")` —— 注册在鉴权组之前,
+	//    任何人按 URL 就能下玩家注册截图,而且目录会被整个列出来。
+	//    现在挂在 JWT 中间件下面,且目录请求一律 404(见 upload_file.go)。
 	if r.Uploader != nil {
-		r.Static("/uploads", "./uploads")
+		uploads := r.Group("/uploads", middleware.JWTAuth(r.JWT))
+		uploads.GET("/*filepath", r.serveUploadFile)
 	}
 
 	// API v1 路由组

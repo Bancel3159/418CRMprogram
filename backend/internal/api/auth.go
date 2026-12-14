@@ -45,16 +45,26 @@ func (r *Router) login(c *gin.Context) {
 
 	audit := service.NewAuditRecorder(r.DB)
 
+	// 0. 失败限流(用户名 / IP 两个维度,见 login_limit.go)
+	//    之前没有任何限制,用户名可以随便撞。
+	limiter := newLoginLimiter(r.RDB, &r.Cfg.Login)
+	if locked, left := limiter.check(req.Username, c.ClientIP()); locked {
+		response.FailWithStatus(c, http.StatusTooManyRequests, 429, limiter.lockMessage(left))
+		return
+	}
+
 	// 1. Turnstile 验证（开发环境 secret 未配置则跳过）
 	if !r.Turnstile.IsSkipped() {
 		result, err := r.Turnstile.Verify(req.TurnstileToken, c.ClientIP())
 		if err != nil {
 			audit.RecordUnauthLogin(c, false, req.Username, "turnstile: "+err.Error())
+			limiter.record(req.Username, c.ClientIP())
 			response.Fail(c, 1, "Turnstile 验证失败: "+err.Error())
 			return
 		}
 		if !result.Success {
 			audit.RecordUnauthLogin(c, false, req.Username, fmt.Sprintf("turnstile: %v", result.ErrorCodes))
+			limiter.record(req.Username, c.ClientIP())
 			response.Fail(c, 1, "Turnstile 验证未通过: "+fmt.Sprintf("%v", result.ErrorCodes))
 			return
 		}
@@ -65,6 +75,8 @@ func (r *Router) login(c *gin.Context) {
 	if err := r.DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			audit.RecordUnauthLogin(c, false, req.Username, "用户不存在")
+			// 用户不存在也计数:否则可以靠"用户名不存在"无限试
+			limiter.record(req.Username, c.ClientIP())
 			response.Fail(c, 1, "用户名或密码错误")
 			return
 		}
@@ -75,6 +87,7 @@ func (r *Router) login(c *gin.Context) {
 	// 3. 校验密码
 	if !password.Verify(user.PasswordHash, req.Password) {
 		audit.RecordUnauthLogin(c, false, req.Username, "密码错误")
+		limiter.record(req.Username, c.ClientIP())
 		response.Fail(c, 1, "用户名或密码错误")
 		return
 	}
@@ -108,6 +121,9 @@ func (r *Router) login(c *gin.Context) {
 	// 6. 更新最后登录时间
 	now := time.Now()
 	r.DB.Model(&user).Update("last_login_at", &now)
+
+	// 6.5 登录成功:清掉该用户名的失败计数(偶尔输错密码的人不会被自己锁死)
+	limiter.clear(req.Username)
 
 	// 7. 隐藏敏感字段
 	user.PasswordHash = ""

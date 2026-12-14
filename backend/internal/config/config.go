@@ -17,6 +17,8 @@ type Config struct {
 	Log      LogConfig
 	MinIO    MinIOConfig
 	Turnstile TurnstileConfig
+	CORS     CORSConfig
+	Login    LoginConfig
 }
 
 type ServerConfig struct {
@@ -73,6 +75,28 @@ type TurnstileConfig struct {
 	VerifyURL string
 }
 
+// CORSConfig 跨域白名单
+//
+// ⚠️ 之前 CORS 中间件把请求里的 Origin 原样回显 + Allow-Credentials: true,
+//    等于对任意网站开放带凭证的跨域访问。现在只放行白名单里的 Origin。
+//
+// 默认白名单 = 本地三个前端的 dev server + Tauri 打包后的 WebView origin。
+// 生产环境用 CRM_CORS_ORIGINS 覆盖(逗号分隔)。
+type CORSConfig struct {
+	Origins []string
+}
+
+// LoginConfig 登录限流
+//
+// 用户名维度失败 N 次就锁 M 分钟;IP 维度另有一个更宽松的上限(防止撞库)。
+// 0 = 关闭该维度。
+type LoginConfig struct {
+	FailLimit    int           // 用户名维度:窗口内允许的失败次数
+	IPFailLimit  int           // IP 维度:窗口内允许的失败次数
+	WindowSecond int           // 计数窗口(秒)
+	LockMinute   int           // 触发上限后锁定时长(分钟)
+}
+
 // Load 加载配置：先读 .env，再读环境变量
 func Load() (*Config, error) {
 	// 尝试加载 .env（如果存在）
@@ -125,9 +149,52 @@ func Load() (*Config, error) {
 			SecretKey: getEnv("CRM_TURNSTILE_SECRET", ""),
 			VerifyURL: getEnv("CRM_TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
 		},
+		CORS: CORSConfig{
+			Origins: getListEnv("CRM_CORS_ORIGINS", defaultCORSOrigins),
+		},
+		Login: LoginConfig{
+			FailLimit:    getIntEnv("CRM_LOGIN_FAIL_LIMIT", 5),
+			IPFailLimit:  getIntEnv("CRM_LOGIN_IP_FAIL_LIMIT", 30),
+			WindowSecond: getIntEnv("CRM_LOGIN_FAIL_WINDOW", 900),
+			LockMinute:   getIntEnv("CRM_LOGIN_LOCK_MINUTES", 15),
+		},
 	}
 
 	return cfg, nil
+}
+
+// defaultCORSOrigins 默认跨域白名单
+//
+// - 三个前端的 dev server(web 5273 / lead 5274 / follow 5275)
+// - Tauri 打包后的 WebView origin(Windows 是 http://tauri.localhost)
+var defaultCORSOrigins = []string{
+	"http://localhost:5273",
+	"http://127.0.0.1:5273",
+	"http://localhost:5274",
+	"http://127.0.0.1:5274",
+	"http://localhost:5275",
+	"http://127.0.0.1:5275",
+	"http://tauri.localhost",
+	"https://tauri.localhost",
+	"tauri://localhost",
+}
+
+// getListEnv 读逗号分隔的列表配置
+func getListEnv(key string, def []string) []string {
+	raw := strings.TrimSpace(viper.GetString(key))
+	if raw == "" {
+		return def
+	}
+	out := []string{}
+	for _, item := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(item); s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return def
+	}
+	return out
 }
 
 // 公开过的示例密钥（源码默认值 / .env.example）：用它们等于没有密钥，任何人都能自签 token

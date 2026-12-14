@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -9,22 +11,42 @@ import (
 	"crm-backend/pkg/logger"
 )
 
-// CORS 跨域中间件
-func CORS() gin.HandlerFunc {
+// CORS 跨域中间件:只放行白名单里的 Origin
+//
+// ⚠️ 之前是把请求里的 Origin 原样回显 + Allow-Credentials: true
+// —— 等于对任意网站开放带凭证的跨域访问(任何页面都能拿用户 cookie/凭证调我们的接口)。
+// 现在只有白名单里的 Origin 才拿到 CORS 头,白名单外的预检直接 403。
+//
+// 白名单来自配置(cfg.CORS.Origins / CRM_CORS_ORIGINS)。
+func CORS(allowed []string) gin.HandlerFunc {
+	set := make(map[string]bool, len(allowed))
+	for _, o := range allowed {
+		if s := strings.TrimSpace(o); s != "" {
+			set[strings.ToLower(s)] = true
+		}
+	}
+
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
-		if origin == "" {
-			origin = "*"
+		// 缓存要按 Origin 分开,不然代理/浏览器会把 A 站的响应喂给 B 站
+		c.Header("Vary", "Origin")
+
+		allowedOrigin := origin != "" && set[strings.ToLower(origin)]
+		if allowedOrigin {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
+			c.Header("Access-Control-Max-Age", "86400")
 		}
 
-		c.Header("Access-Control-Allow-Origin", origin)
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-		c.Header("Access-Control-Max-Age", "86400")
-
 		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
+			if !allowedOrigin {
+				// 白名单外的预检:直接拒(浏览器会看到失败,不会把响应交给页面)
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
 		c.Next()

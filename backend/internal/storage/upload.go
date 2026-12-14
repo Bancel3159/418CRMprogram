@@ -125,3 +125,43 @@ func (u *Uploader) Read(relPath string) (*os.File, error) {
 	}
 	return os.Open(absPath)
 }
+
+// Open 打开文件(鉴权后的下载接口用)
+//
+// 比 Read 严:
+//   - 路径穿越(../../)一律拒绝
+//   - 目录一律拒绝(不提供目录列举 —— 否则任何人都能列出全部上传文件)
+//   - 只允许 rootDir 内的文件
+func (u *Uploader) Open(relPath string) (*os.File, os.FileInfo, error) {
+	rel := filepath.Clean(filepath.FromSlash(relPath))
+	if rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return nil, nil, errors.New("非法路径")
+	}
+
+	rootAbs, err := filepath.Abs(u.rootDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	absPath, err := filepath.Abs(filepath.Join(u.rootDir, rel))
+	if err != nil {
+		return nil, nil, err
+	}
+	if absPath != rootAbs && !strings.HasPrefix(absPath, rootAbs+string(os.PathSeparator)) {
+		return nil, nil, errors.New("非法路径")
+	}
+
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if st.IsDir() {
+		f.Close()
+		return nil, nil, errors.New("目录不允许浏览")
+	}
+	return f, st, nil
+}

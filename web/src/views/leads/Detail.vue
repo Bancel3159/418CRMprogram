@@ -116,9 +116,9 @@
           <h3 style="margin: 0 0 16px">截图 ({{ lead.screenshots.length }})</h3>
           <n-space>
             <n-image
-              v-for="(s, idx) in lead.screenshots"
+              v-for="(s, idx) in shotUrls"
               :key="idx"
-              :src="getFileURL(s)"
+              :src="s"
               width="160"
               height="160"
               object-fit="cover"
@@ -132,11 +132,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NGrid, NGi, NButton, NSpace, NTag, NDescriptions, NDescriptionsItem, NTimeline, NTimelineItem, NImage, useMessage } from 'naive-ui'
 import { leadApi, type Lead } from '@/api/modules'
 import { useUserStore } from '@/stores/user'
+import { loadAuthedFiles, revokeAuthedFiles } from '@/utils/authedFile'
 
 const route = useRoute()
 const router = useRouter()
@@ -180,13 +181,14 @@ function formatTime(t: string | null) {
   return new Date(t).toLocaleString('zh-CN')
 }
 
-function getFileURL(path: string) {
-  if (!path) return ''
-  if (path.startsWith('http')) return path
-  if (path.startsWith('/uploads')) return path
-  return '/uploads/' + path
-}
+// 截图:后端把 /uploads 挪进了鉴权组,<img src> 不会带 Authorization 头,
+// 所以用 fetch 取 blob 再转 objectURL(见 utils/authedFile.ts)
+const shotUrls = ref<string[]>([])
 
+async function loadShots(list?: string[] | null) {
+  revokeAuthedFiles(shotUrls.value)
+  shotUrls.value = await loadAuthedFiles(list)
+}
 async function copyToken() {
   if (!lead.value?.token_code) return
   try {
@@ -201,6 +203,7 @@ async function loadDetail() {
   try {
     const resp: any = await leadApi.get(Number(route.params.id))
     lead.value = resp.data
+    await loadShots(lead.value?.screenshots)
   } catch {}
 }
 
@@ -248,6 +251,8 @@ async function handleArchive() {
 }
 
 onMounted(loadDetail)
+
+onUnmounted(() => revokeAuthedFiles(shotUrls.value))
 </script>
 
 <style scoped>

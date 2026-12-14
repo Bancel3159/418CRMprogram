@@ -154,6 +154,13 @@ func (r *Router) webhookReceive(c *gin.Context) {
 			errorsList = append(errorsList, orderNo+": amount 缺失或为 0")
 			continue
 		}
+		// 负数金额一律拒收:负数会直接拉低业绩(总流水 / ARPU / A/B 分账),
+		// 也可能被当成退款冲账 —— 上游金额异常时不该进库。
+		if amount < 0 {
+			failed++
+			errorsList = append(errorsList, orderNo+": 金额为负数("+fmt.Sprintf("%.2f", amount)+"),已拒收")
+			continue
+		}
 
 		// game_id(未指定时默认用此游戏的 id)
 		var gameID uint = game.ID
@@ -172,10 +179,22 @@ func (r *Router) webhookReceive(c *gin.Context) {
 			continue
 		}
 
+		// 状态:不猜。
+		//   - 没传 status → 当 paid(webhook 推的就是已支付订单,兼容现有合作方)
+		//   - 传了但识别不出 → **拒收这一行**并明确报错。
+		//     之前这里一律当 paid,上游发个没配映射的状态就会虚增业绩;
+		//     现在让合作方改字段映射后重推(同单号不会重复入库)。
 		statusStr, _ := mapped["status"].(string)
+		statusStr = strings.TrimSpace(statusStr)
 		status := model.OrderStatusPaid
-		if model.OrderStatus(statusStr).IsValid() {
-			status = model.OrderStatus(statusStr)
+		if statusStr != "" {
+			if model.OrderStatus(statusStr).IsValid() {
+				status = model.OrderStatus(statusStr)
+			} else {
+				failed++
+				errorsList = append(errorsList, orderNo+": status 无法识别("+statusStr+"),请在合作方字段映射里配置")
+				continue
+			}
 		}
 
 		// 币种:合作方没传就留空,不默认人民币(金额不限定币种)

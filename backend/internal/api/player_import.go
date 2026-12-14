@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -173,22 +172,11 @@ func (r *Router) parsePlayerImportRequest(c *gin.Context) (uint, model.UploadTem
 		return 0, model.UploadTemplate{}, nil, "", false
 	}
 
-	fileHeader, err := c.FormFile("file")
+	fileBytes, fileName, err := readUploadedFile(c, "file")
 	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "未上传文件: "+err.Error())
-		return 0, model.UploadTemplate{}, nil, "", false
-	}
-	src, err := fileHeader.Open()
-	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "打开文件失败")
-		return 0, model.UploadTemplate{}, nil, "", false
-	}
-	defer src.Close()
-	fileBytes, err := io.ReadAll(src)
-	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "读取文件失败")
+		respondUploadError(c, err)
 		return 0, model.UploadTemplate{}, nil, "", false
 	}
 
-	return uint(gameID), tpl, fileBytes, fileHeader.Filename, true
+	return uint(gameID), tpl, fileBytes, fileName, true
 }

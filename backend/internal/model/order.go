@@ -59,6 +59,11 @@ func (s AttributionStatus) IsValid() bool {
 //   - 0 命中 / 多命中 → pending_attribution (lead_id = NULL,等待人工绑定)
 //
 // 幂等性:order_no + game_id 联合唯一,重复入库返回已存在记录
+//
+// ⚠️ 唯一索引 ux_orders_game_no (game_id, order_no) WHERE deleted_at IS NULL
+//    由 cmd/migrate 用显式 SQL 建(不是 GORM tag):
+//    GORM v1.31 的迁移器不处理索引 tag 里的 where 选项,建出来会是全表唯一索引 ——
+//    软删掉的订单会占住 (game_id, order_no),重新导入同一笔订单会被静默跳过。
 type Order struct {
 	ID uint `gorm:"primaryKey" json:"id"`
 
@@ -66,7 +71,7 @@ type Order struct {
 	LeadID    *uint       `gorm:"index" json:"lead_id"`                        // 归属 lead (NULL = 待人工)
 	GameID    uint        `gorm:"not null;index" json:"game_id"`               // 游戏
 	PlayerID  string      `gorm:"size:100;not null;index" json:"player_id"`    // 玩家 ID(归因主键,匹配 lead.player_id)
-	OrderNo   string      `gorm:"size:200;not null;index" json:"order_no"`     // 上游订单号
+	OrderNo   string      `gorm:"size:200;not null;index" json:"order_no"`     // 上游订单号(同一游戏内唯一,见下方唯一索引说明)
 	Amount    float64     `gorm:"type:numeric(18,4);not null" json:"amount"`   // 充值金额
 	Currency  string      `gorm:"size:10;not null;default:''" json:"currency"` // 币种(ISO 4217,空 = 未指定,不默认人民币)
 	Status    OrderStatus `gorm:"size:20;not null;index" json:"status"`        // 归一化状态

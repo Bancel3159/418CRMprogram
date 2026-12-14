@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"crm-backend/internal/middleware"
 	"crm-backend/internal/model"
@@ -441,7 +442,12 @@ func (r *Router) leadClaim(c *gin.Context) {
 	}()
 
 	var lead model.Lead
-	if err := tx.Set("gorm:query_option", "FOR UPDATE").First(&lead, uint(id)).Error; err != nil {
+	// 真正的行锁(FOR UPDATE):两个人同时点「认领」时,只有一个人能拿到锁,
+	// 另一个等锁释放后读到 status 已经不是 pending → 提示「已被认领」。
+	//
+	// ⚠️ 之前写的是 tx.Set("gorm:query_option", "FOR UPDATE") —— 那是 GORM v1 的写法,
+	// v2 里不生效,等于没有锁,两个人会同时认领成功。
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lead, uint(id)).Error; err != nil {
 		tx.Rollback()
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.NotFound(c, "注册不存在")

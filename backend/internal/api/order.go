@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -284,27 +283,16 @@ func (r *Router) orderImport(c *gin.Context) {
 		return
 	}
 
-	// 读取上传文件
-	fileHeader, err := c.FormFile("file")
+	// 读取上传文件(带 20MB 上限)
+	fileBytes, fileName, err := readUploadedFile(c, "file")
 	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "未上传文件: "+err.Error())
-		return
-	}
-	src, err := fileHeader.Open()
-	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "打开文件失败")
-		return
-	}
-	defer src.Close()
-	fileBytes, err := io.ReadAll(src)
-	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "读取文件失败")
+		respondUploadError(c, err)
 		return
 	}
 
 	// 解析
 	parser := service.NewExcelParser()
-	parseRes, err := parser.Parse(fileBytes, fileHeader.Filename, &tpl)
+	parseRes, err := parser.Parse(fileBytes, fileName, &tpl)
 	if err != nil {
 		response.Fail(c, 1, "文件解析失败: "+err.Error())
 		return
@@ -394,17 +382,14 @@ func (r *Router) orderImportPreview(c *gin.Context) {
 		return
 	}
 
-	fileHeader, err := c.FormFile("file")
+	fileBytes, fileName, err := readUploadedFile(c, "file")
 	if err != nil {
-		response.FailWithStatus(c, http.StatusBadRequest, 400, "未上传文件: "+err.Error())
+		respondUploadError(c, err)
 		return
 	}
-	src, _ := fileHeader.Open()
-	defer src.Close()
-	fileBytes, _ := io.ReadAll(src)
 
 	parser := service.NewExcelParser()
-	parseRes, err := parser.Parse(fileBytes, fileHeader.Filename, &tpl)
+	parseRes, err := parser.Parse(fileBytes, fileName, &tpl)
 	if err != nil {
 		response.Fail(c, 1, "文件解析失败: "+err.Error())
 		return

@@ -138,13 +138,18 @@ func (imp *OrderImporter) ImportRows(ctx context.Context, rows []ParsedRow, opts
 			end = len(toInsert)
 		}
 		batch := toInsert[i:end]
-		// ON CONFLICT 兜底幂等(并发情况)
-		err := imp.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error
-		if err != nil {
+		// ON CONFLICT 兜底幂等(并发情况 / 唯一索引 ux_orders_game_no)
+		//
+		// ⚠️ 不能用 len(batch) 记 inserted:ON CONFLICT DO NOTHING 下冲突的行不会插入,
+		// 但 GORM 一样返回 success —— 之前会把冲突的行也算成「已插入」,导入汇总对不上账。
+		tx := imp.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&batch)
+		if tx.Error != nil {
 			summary.Failed += len(batch)
 			continue
 		}
-		summary.Inserted += len(batch)
+		inserted := int(tx.RowsAffected)
+		summary.Inserted += inserted
+		summary.Skipped += len(batch) - inserted
 	}
 	return summary, nil
 }

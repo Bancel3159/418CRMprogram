@@ -1584,10 +1584,12 @@ tag 只留 `not null`(DB 列上的 default 保持不变,GORM 会显式写入 Go 
 
 **坑 2:聚合的 `Error` 不检查 = 失败也返回 0**
 
-`Scan` / `Count` 的 error 被丢掉时,SQL 写错(比如 JOIN 之后列名歧义)页面只看到"没有数据",
-排查方向会跑偏。`/orders/stats` 的按游戏趋势那条要 `LEFT JOIN games`,
-而 `games` 表也有 `status` 列 —— `WHERE status = 'paid'` 直接报
-`column reference "status" is ambiguous`,趋势整条查不出来。
+`Scan` / `Count` 的 error 被丢掉时,SQL 写错页面只看到"没有数据",排查方向会跑偏。
+
+`/orders/stats` 这次重构就踩了:把各口径统一到一条基座查询之后,基座里的条件是
+`WHERE status = 'paid'`,而按游戏趋势那条要 `LEFT JOIN games` —— `games` 表也有 `status` 列,
+PG 直接报 `column reference "status" is ambiguous`,趋势整条查不出来。
+（旧的按游戏查询自己写的是 `orders.status`,才没炸;抽成基座之后这层保护就没了。）
 
 **改法**:聚合统一查 `err`,出错就返回 500;JOIN 之后 WHERE 里的列名**一律带表前缀**
 (`orders.status` / `orders.lead_id` / `orders.game_id`)。

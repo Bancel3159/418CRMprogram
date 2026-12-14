@@ -17,7 +17,9 @@ const router = createRouter({
     // /pool 已合并到 /leads，保留旧路径重定向
     { path: '/pool', redirect: '/leads?tab=pool' },
     { path: '/system/upload-templates', redirect: '/system/games?tab=upload' },
-    { path: '/system/partners', redirect: '/system/games?tab=partners' },
+    // 合作方管理已并进游戏管理(游戏 → 合作方配置)，旧路径直接回游戏管理页
+    // ⚠️ 不要带 ?tab=partners —— 游戏管理里已经没有这个 tab，带了会白屏
+    { path: '/system/partners', redirect: '/system/games' },
     {
       path: '/',
       component: () => import('@/layouts/MainLayout.vue'),

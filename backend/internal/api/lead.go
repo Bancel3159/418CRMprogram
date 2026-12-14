@@ -113,13 +113,18 @@ func (r *Router) leadList(c *gin.Context) {
 	q.Count(&total)
 
 	var leads []model.Lead
-	if err := q.Preload("Game").Preload("Creator").Preload("ClaimedByUser").
+	// 游戏被软删的注册也要显示游戏代码 —— Preload 默认跳过软删记录（见 orderList 同样的处理）
+	if err := q.Preload("Game", func(db *gorm.DB) *gorm.DB { return db.Unscoped() }).
+		Preload("Creator").Preload("ClaimedByUser").
 		Order(buildSortSQL(model.ListViewEntityLead, viewSorts, "id DESC")).
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&leads).Error; err != nil {
 		response.ServerError(c, "查询失败")
 		return
 	}
+
+	// 付费标记(paid_auto / is_paid)是运行时字段,不落库 —— 列表里要一次算完
+	r.fillPaidFlagsSlice(&leads)
 
 	response.OK(c, gin.H{
 		"list":      leads,
@@ -159,13 +164,18 @@ func (r *Router) poolList(c *gin.Context) {
 	q.Count(&total)
 
 	var leads []model.Lead
-	if err := q.Preload("Game").Preload("Creator").
+	// 游戏被软删的注册也要显示游戏代码 —— Preload 默认跳过软删记录（见 orderList 同样的处理）
+	if err := q.Preload("Game", func(db *gorm.DB) *gorm.DB { return db.Unscoped() }).
+		Preload("Creator").
 		Order(buildSortSQL(model.ListViewEntityLead, viewSorts, "id DESC")).
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&leads).Error; err != nil {
 		response.ServerError(c, "查询失败")
 		return
 	}
+
+	// 付费标记(paid_auto / is_paid)是运行时字段,不落库 —— 列表里要一次算完
+	r.fillPaidFlagsSlice(&leads)
 
 	response.OK(c, gin.H{
 		"list":      leads,

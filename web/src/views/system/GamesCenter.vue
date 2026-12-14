@@ -27,7 +27,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NCard, NTabs, NTabPane, NText } from 'naive-ui'
 import GamesPanel from './Games.vue'
@@ -42,16 +42,26 @@ const TAB_MAP: Record<string, string> = {
   'player-upload': 'player-upload'
 }
 
-const activeTab = ref<string>((route.query.tab as string) || 'games')
+// URL 上的 tab 必须落在已有 tab 里 —— 认不出来的(比如旧链接的 ?tab=partners)
+// 一律回落到「游戏列表」，否则 n-tabs 找不到对应 tab pane，页面只剩空壳
+function tabFromQuery(q: unknown): string {
+  const v = typeof q === 'string' ? q : ''
+  return TAB_MAP[v] || 'games'
+}
+
+const activeTab = ref<string>(tabFromQuery(route.query.tab))
 
 function onTabChange(val: string) {
   router.replace({ query: { ...route.query, tab: val === 'games' ? undefined : val } })
 }
 
-onMounted(() => {
-  const q = route.query.tab as string
-  if (q && TAB_MAP[q]) activeTab.value = q
-})
+// URL 变了(浏览器前进/后退、手输地址)也跟着切
+watch(
+  () => route.query.tab,
+  (q) => {
+    activeTab.value = tabFromQuery(q)
+  }
+)
 </script>
 
 <style scoped>

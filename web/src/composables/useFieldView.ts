@@ -54,7 +54,7 @@ export interface UseFieldViewResult {
   viewName: Ref<string>
   /** 当前视图 id（列表接口要带 view_id，后端据此套用筛选/排序） */
   viewId: Ref<number | null>
-  /** 该数据表下的全部视图（切换器用） */
+  /** 可切换的视图（已按 name / exclude 过滤，切换器直接用它） */
   views: Ref<ListView[]>
   /** 当前视图的筛选规则 */
   filters: Ref<ListViewFilter[]>
@@ -74,7 +74,8 @@ export function useFieldView(opts: UseFieldViewOptions): UseFieldViewResult {
   const loaded = ref(false)
   const viewName = ref('')
   const viewId = ref<number | null>(null)
-  const views = ref<ListView[]>([])
+  // 接口拉回来的全部视图（原始列表）
+  const allViews = ref<ListView[]>([])
   const filters = ref<ListViewFilter[]>([])
   const sorts = ref<ListViewSort[]>([])
 
@@ -83,10 +84,15 @@ export function useFieldView(opts: UseFieldViewOptions): UseFieldViewResult {
   // 记住用户上次选的视图 —— 多维表格的「视图」就是要能随时切回来
   const storageKey = `crm_view_${opts.entity}_${kind}_${client}`
 
+  // 可切换的视图：钉死某个视图名，或排除掉不该出现在这个页面上的视图
+  //
+  // ⚠️ 切换器必须用这份列表，不能用接口返回的原始列表 ——
+  // 注册列表排除了「对接池」(它有自己的 tab)，但原始列表里还有它，
+  // 切换器一旦列出来，用户点了却切不动(pickView 会在候选里找不到，回落到默认视图)。
   const candidates = computed(() => {
-    if (opts.name) return views.value.filter((v) => v.name === opts.name)
+    if (opts.name) return allViews.value.filter((v) => v.name === opts.name)
     const ex = opts.exclude || []
-    return views.value.filter((v) => !ex.includes(v.name))
+    return allViews.value.filter((v) => !ex.includes(v.name))
   })
 
   const switchable = computed(() => !opts.name && candidates.value.length > 1)
@@ -106,9 +112,9 @@ export function useFieldView(opts: UseFieldViewOptions): UseFieldViewResult {
   async function loadViewList() {
     try {
       const resp: any = await listViewApi.listByEntity(opts.entity as any, kind, client)
-      views.value = (resp.data || []) as ListView[]
+      allViews.value = (resp.data || []) as ListView[]
     } catch {
-      views.value = []
+      allViews.value = []
     }
   }
 
@@ -175,7 +181,7 @@ export function useFieldView(opts: UseFieldViewOptions): UseFieldViewResult {
     loaded,
     viewName,
     viewId,
-    views,
+    views: candidates,
     filters,
     sorts,
     switchable,

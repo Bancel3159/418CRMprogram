@@ -1,8 +1,8 @@
 ﻿<template>
-  <n-space align="center" size="small" class="view-switcher">
+  <n-space v-if="options.length > 0" align="center" size="small" class="view-switcher">
     <span class="hint">视图</span>
     <!-- 只有一个视图时显示成标签（下拉框没什么可切的），让客户知道「视图」这回事存在 -->
-    <n-tag v-if="options.length <= 1" size="small" :bordered="false">
+    <n-tag v-if="options.length === 1" size="small" :bordered="false">
       {{ options[0]?.label || '默认视图' }}
     </n-tag>
     <n-select

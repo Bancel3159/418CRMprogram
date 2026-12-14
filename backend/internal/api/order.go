@@ -119,7 +119,10 @@ func (r *Router) orderList(c *gin.Context) {
 	q.Count(&total)
 
 	var orders []model.Order
-	if err := q.Preload("Game").Preload("Lead").Preload("Lead.Creator").Preload("Lead.ClaimedByUser").
+	// 游戏被软删的订单也要显示游戏代码 —— Preload 默认跳过软删记录，
+	// 那一列就变成「—」（24/85 笔订单的游戏是软删的）。玩家列表取游戏也是 Unscoped。
+	if err := q.Preload("Game", func(db *gorm.DB) *gorm.DB { return db.Unscoped() }).
+		Preload("Lead").Preload("Lead.Creator").Preload("Lead.ClaimedByUser").
 		Preload("Partner").Preload("Importer").Preload("Attributor").
 		Order(buildSortSQL(model.ListViewEntityOrder, viewSorts, "orders.order_time DESC, orders.id DESC")).
 		Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize).

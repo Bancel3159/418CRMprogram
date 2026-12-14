@@ -100,6 +100,8 @@ export interface ListViewField {
   code: string
   label: string
   source: string
+  /** 取数路径（字段注册表给出），为空时用 code */
+  source_key?: string
   width: number
   align?: 'left' | 'center' | 'right'
   formatter?: string
@@ -107,10 +109,29 @@ export interface ListViewField {
   visible?: boolean
 }
 
+/** 视图（P19 多维表格：视图自带筛选 / 排序） */
+export interface ListView {
+  id: number
+  entity_type: ListViewEntityType
+  name: string
+  view_kind: string
+  client: string
+  is_default: boolean
+  is_system: boolean
+  fields: ListViewField[]
+  filters?: { code: string; operator: string; value?: any }[]
+  sorts?: { code: string; order: 'asc' | 'desc' }[]
+}
+
 export const listViewApi = {
   // 取默认视图（entity_type + is_default=true 合并查询）
-  getDefault: (entity_type: ListViewEntityType) =>
-    instance.get('/list-views', { params: { entity_type, is_default: 'true' } })
+  // 传 name 可精确取同一维度下的指定视图
+  getDefault: (entity_type: ListViewEntityType, name?: string) =>
+    instance.get('/list-views', { params: { entity_type, is_default: 'true', name } }),
+
+  // 列出某 entity 下的所有视图（视图切换器用）
+  listByEntity: (entity_type: ListViewEntityType, view_kind?: string, client?: string) =>
+    instance.get('/list-views', { params: { entity_type, view_kind, client } })
 }
 
 // ============ 币种注册表(名称 + 符号)============

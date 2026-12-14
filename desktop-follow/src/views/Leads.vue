@@ -7,6 +7,13 @@
         <n-select v-model:value="filterHasOrders" placeholder="充值情况" clearable style="width: 130px" :options="hasOrdersOptions" @update:value="loadList" />
         <n-select v-model:value="filterIsTarget" placeholder="是否目标" clearable style="width: 120px" :options="targetOptions" @update:value="loadList" />
         <n-button @click="loadList" :loading="loading">刷新</n-button>
+        <ViewSwitcher
+          :model-value="activeViewId"
+          :views="views"
+          :filters="filters"
+          :sorts="sorts"
+          @update:model-value="onPickView"
+        />
       </n-space>
     </div>
 
@@ -29,9 +36,10 @@
 import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NDataTable, NButton, NSpace, NSelect, NTag, NEmpty, useMessage, type DataTableColumns } from 'naive-ui'
-import { playerApi, listViewApi, type ListViewField } from '@/api/modules'
+import { playerApi, listViewApi, type ListViewField, type ListView } from '@/api/modules'
 import { formatAmount, currencyListLabel, loadCurrencies } from '@/utils/currency'
 import { useOptions } from '@/composables/useOptions'
+import ViewSwitcher from '@/components/ViewSwitcher.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -55,15 +63,57 @@ const hasOrdersOptions = [
 ]
 
 // ============ P10 视图配置 + 动态列 ============
-// 列由 admin 在「配置中心 → 维护端玩家列表字段配置」维护,follow 端只读
+// 列由 admin 在「配置中心 → 后端玩家列表字段配置」维护,follow 端只读
 // 没有 follow_player 视图时(老库)回退到 web 端玩家列表的 player 视图
+//
+// P19 多维表格：后端也能切视图；视图自带筛选 / 排序（view_id 传给后端生效）
 const viewFields = ref<ListViewField[]>([])
+const views = ref<ListView[]>([])
+const activeViewId = ref<number | null>(null)
+const filters = ref<{ code: string; operator: string; value?: any }[]>([])
+const sorts = ref<{ code: string; order: 'asc' | 'desc' }[]>([])
+
+// 记住上次选的视图
+const VIEW_STORE_KEY = 'crm_view_follow_player_table_follow'
+
+function pickView(): ListView | null {
+  if (!views.value.length) return null
+  const saved = Number(localStorage.getItem(VIEW_STORE_KEY) || 0)
+  if (saved) {
+    const hit = views.value.find((v) => v.id === saved)
+    if (hit) return hit
+  }
+  return views.value.find((v) => v.is_default) || views.value[0]
+}
+
+async function loadViews() {
+  try {
+    const resp: any = await listViewApi.listByEntity('follow_player', 'table', 'follow')
+    views.value = (resp.data || []) as ListView[]
+  } catch {
+    views.value = []
+  }
+}
 
 async function loadDefaultView() {
+  const v = pickView()
   try {
-    const resp: any = await listViewApi.getDefault('follow_player')
-    viewFields.value = (resp.data?.fields || []) as ListViewField[]
-    if (viewFields.value.length > 0) return
+    if (v) {
+      const resp: any = await listViewApi.getDefault('follow_player', v.name)
+      viewFields.value = (resp.data?.fields || []) as ListViewField[]
+      activeViewId.value = resp.data?.view?.id ?? v.id
+      filters.value = (resp.data?.filters || v.filters || []) as any[]
+      sorts.value = (resp.data?.sorts || v.sorts || []) as any[]
+      localStorage.setItem(VIEW_STORE_KEY, String(activeViewId.value))
+      if (viewFields.value.length > 0) return
+    } else {
+      const resp: any = await listViewApi.getDefault('follow_player')
+      viewFields.value = (resp.data?.fields || []) as ListViewField[]
+      activeViewId.value = resp.data?.view?.id ?? null
+      filters.value = (resp.data?.filters || []) as any[]
+      sorts.value = (resp.data?.sorts || []) as any[]
+      if (viewFields.value.length > 0) return
+    }
   } catch {
     // 未配置 follow_player 视图,继续回退
   }
@@ -73,6 +123,13 @@ async function loadDefaultView() {
   } catch {
     viewFields.value = []
   }
+}
+
+async function onPickView(id: number) {
+  localStorage.setItem(VIEW_STORE_KEY, String(id))
+  await loadDefaultView()
+  pagination.value.page = 1
+  loadList()
 }
 
 // 视图没配 / 拉取失败时的兜底列
@@ -133,7 +190,7 @@ function renderCellFor(f: ListViewField) {
   }
 
   return (row: any) => {
-    const val = getRaw(row, code)
+    const val = getRaw(row, f.source_key || code)
     if (val === undefined || val === null || val === '') return '—'
     return formatByFormatter(fmt, val, code, row)
   }
@@ -206,6 +263,8 @@ async function loadList() {
     if (filterGame.value) params.game_id = filterGame.value
     if (filterHasOrders.value) params.has_orders = filterHasOrders.value
     if (filterIsTarget.value) params.is_target = filterIsTarget.value
+    // 视图 id —— 后端按视图自带的筛选 / 排序改写查询
+    if (activeViewId.value) params.view_id = activeViewId.value
     const resp: any = await playerApi.list(params)
     players.value = resp.data?.list || []
     pagination.value.itemCount = resp.data?.total || 0
@@ -219,6 +278,7 @@ async function loadList() {
 onMounted(async () => {
   loadCurrencies()
   loadOptions()
+  await loadViews()
   await loadDefaultView()
   await loadList()
 })

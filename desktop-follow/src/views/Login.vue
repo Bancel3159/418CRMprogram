@@ -5,7 +5,7 @@
 
     <!-- 顶部品牌 -->
     <div class="brand">
-      <div class="brand-mark">418</div>
+      <div class="brand-mark">海外</div>
       <div class="brand-text">
         <div class="brand-title">418 后端玩家跟进</div>
         <div class="brand-sub">Players Maintenance</div>
@@ -53,7 +53,7 @@
     </div>
 
     <!-- 底部版本 -->
-    <div class="footer">v0.1.0 · 后端</div>
+    <div class="footer">V0.1.0 · 后端 · Developed by 418</div>
   </div>
 </template>
 

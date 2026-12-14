@@ -38,7 +38,7 @@ cargo tauri build
 
 ---
 
-## desktop-follow（维护端）
+## desktop-follow（后端）
 
 员工从注册对接池抢单，跟进玩家。
 

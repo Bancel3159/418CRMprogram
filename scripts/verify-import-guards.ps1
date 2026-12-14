@@ -23,6 +23,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 共用的 DB / Redis 调用(本机走 docker,CI 走直连)
+. (Join-Path $PSScriptRoot 'lib\db.ps1')
 $script:Checks = 0
 $script:Failures = 0
 $script:Skips = 0
@@ -103,27 +106,14 @@ function Invoke-Upload {
 
 function Invoke-Psql {
   param([Parameter(Mandatory = $true)][string]$Sql)
-  $out = & docker exec $PgContainer psql -U $PgUser -d $PgDb -q -t -A -v ON_ERROR_STOP=1 -c $Sql
-  if ($LASTEXITCODE -ne 0) { throw "psql 失败(exit=$LASTEXITCODE): $Sql" }
-  return (($out | Out-String).Trim())
+  return Invoke-CrmPsql -Sql $Sql -Container $PgContainer -User $PgUser -DbName $PgDb
 }
 
 # psql 执行但不抛异常(用来断言「应该失败」)
-#
-# ⚠️ 必须把 ErrorActionPreference 临时降成 Continue:
-#    psql 的报错走 stderr,PS 5.1 在 Stop 模式下会把原生命令的 stderr 当成终止错误,
-#    脚本会在断言之前就挂掉。
 function Invoke-PsqlExpectFail {
   param([Parameter(Mandatory = $true)][string]$Sql)
-  $prev = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  try {
-    $out = & docker exec $PgContainer psql -U $PgUser -d $PgDb -q -t -A -v ON_ERROR_STOP=1 -c $Sql 2>&1
-    $code = $LASTEXITCODE
-  } finally {
-    $ErrorActionPreference = $prev
-  }
-  return [pscustomobject]@{ Exit = $code; Output = (($out | Out-String).Trim()) }
+  $r = Invoke-CrmPsqlExpectFail -Sql $Sql -Container $PgContainer -User $PgUser -DbName $PgDb
+  return [pscustomobject]@{ Exit = $r.ExitCode; Output = $r.Output }
 }
 
 # ---------------------------------------------------------------- 断言

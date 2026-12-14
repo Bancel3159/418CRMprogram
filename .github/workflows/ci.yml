@@ -1,6 +1,13 @@
 name: CI
 
-# 推 main / 提 PR 时跑:后端 vet+build+test、web 类型检查+构建、迁移在空库上跑通
+# 推 main / 提 PR 时跑:
+#   1. 后端 vet + build + test
+#   2. web 类型检查 + 构建
+#   3. 迁移在空库上跑通
+#   4. 端到端验证(接口层):5 个 PowerShell 验证脚本(374 项断言)
+#   5. 端到端验证(浏览器层):4 个 headless Chrome 脚本
+#
+# ⚠️ 第 4 步是硬门禁;第 5 步依赖 Chrome 环境,偶发不稳,先 continue-on-error(失败可见但不挡 PR)
 on:
   push:
     branches: [main]
@@ -119,3 +126,232 @@ jobs:
           for t in users leads orders list_views field_definitions upload_templates; do
             psql -h localhost -U crm -d crm_db -c "SELECT to_regclass('public.$t') AS $t;" || exit 1
           done
+
+  e2e-api:
+    name: 端到端验证(接口层)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm
+          POSTGRES_PASSWORD: crm_password
+          POSTGRES_DB: crm_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # 验证脚本的 psql 走直连(CI 里没有 docker CLI,service 容器只能这么连)
+      CRM_PSQL_MODE: direct
+      CRM_PGHOST: localhost
+      CRM_PGPORT: 5432
+      CRM_PGUSER: crm
+      CRM_PGPASSWORD: crm_password
+      CRM_PGDATABASE: crm_db
+      CRM_REDIS_HOST: localhost
+      CRM_REDIS_PORT: 6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      - name: 装 psql / redis-cli
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client redis-tools
+
+      # 种子:admin 账号 + P14 账号(验证脚本要用 p14_* 那几个账号做范围断言)
+      - name: 迁移 + 种子
+        working-directory: backend
+        env:
+          CRM_DATABASE_HOST: localhost
+          CRM_DATABASE_PORT: 5432
+          CRM_DATABASE_USER: crm
+          CRM_DATABASE_PASSWORD: crm_password
+          CRM_DATABASE_DBNAME: crm_db
+          CRM_DATABASE_SSLMODE: disable
+          CRM_REDIS_HOST: localhost
+          CRM_REDIS_PORT: 6379
+          CRM_JWT_SECRET: ci-only-not-a-real-secret
+        run: |
+          go run ./cmd/migrate
+          go run ./cmd/seed
+          go run ./cmd/seed_p14
+
+      - name: 编译并启动后端
+        working-directory: backend
+        env:
+          CRM_SERVER_PORT: 8080
+          CRM_SERVER_MODE: release
+          CRM_DATABASE_HOST: localhost
+          CRM_DATABASE_PORT: 5432
+          CRM_DATABASE_USER: crm
+          CRM_DATABASE_PASSWORD: crm_password
+          CRM_DATABASE_DBNAME: crm_db
+          CRM_DATABASE_SSLMODE: disable
+          CRM_REDIS_HOST: localhost
+          CRM_REDIS_PORT: 6379
+          CRM_JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+          # 验证脚本要连 127.0.0.1:5273 以外的 Origin,白名单里带上 CI 的 web 端口
+          CRM_CORS_ORIGINS: http://127.0.0.1:5273,http://localhost:5273
+        run: |
+          go build -o bin/server ./cmd/server
+          nohup ./bin/server > /tmp/server.log 2>&1 &
+          disown || true
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8080/health > /dev/null; then echo "backend ready"; exit 0; fi
+            sleep 1
+          done
+          echo "backend 没起来"; cat /tmp/server.log; exit 1
+
+      # 5 个验证脚本:范围校验 / 导入守卫 / 首单+时区 / 统计口径 / 安全四项
+      - name: 跑端到端验证脚本
+        run: |
+          pwsh ./scripts/verify-scope-guards.ps1
+          pwsh ./scripts/verify-import-guards.ps1
+          pwsh ./scripts/verify-order-import-fixes.ps1
+          pwsh ./scripts/verify-order-stats-filter.ps1
+          pwsh ./scripts/verify-security-fixes.ps1
+
+  e2e-web:
+    name: 端到端验证(浏览器层)
+    runs-on: ubuntu-latest
+    # 浏览器层依赖 Chrome 环境,偶发不稳 —— 先不挡 PR(失败会在页面上显示)
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm
+          POSTGRES_PASSWORD: crm_password
+          POSTGRES_DB: crm_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CRM_PSQL_MODE: direct
+      CRM_PGHOST: localhost
+      CRM_PGPORT: 5432
+      CRM_PGUSER: crm
+      CRM_PGPASSWORD: crm_password
+      CRM_PGDATABASE: crm_db
+      CRM_REDIS_HOST: localhost
+      CRM_REDIS_PORT: 6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          # 22 起才有稳定的全局 WebSocket —— 验证脚本用原生 WebSocket 连 CDP
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+
+      - name: 装 psql / redis-cli
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client redis-tools
+
+      - name: 迁移 + 种子
+        working-directory: backend
+        env:
+          CRM_DATABASE_HOST: localhost
+          CRM_DATABASE_PORT: 5432
+          CRM_DATABASE_USER: crm
+          CRM_DATABASE_PASSWORD: crm_password
+          CRM_DATABASE_DBNAME: crm_db
+          CRM_DATABASE_SSLMODE: disable
+          CRM_REDIS_HOST: localhost
+          CRM_REDIS_PORT: 6379
+          CRM_JWT_SECRET: ci-only-not-a-real-secret
+        run: |
+          go run ./cmd/migrate
+          go run ./cmd/seed
+          go run ./cmd/seed_p14
+
+      - name: 启动后端
+        working-directory: backend
+        env:
+          CRM_SERVER_PORT: 8080
+          CRM_SERVER_MODE: release
+          CRM_DATABASE_HOST: localhost
+          CRM_DATABASE_PORT: 5432
+          CRM_DATABASE_USER: crm
+          CRM_DATABASE_PASSWORD: crm_password
+          CRM_DATABASE_DBNAME: crm_db
+          CRM_DATABASE_SSLMODE: disable
+          CRM_REDIS_HOST: localhost
+          CRM_REDIS_PORT: 6379
+          CRM_JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+        run: |
+          go build -o bin/server ./cmd/server
+          nohup ./bin/server > /tmp/server.log 2>&1 &
+          disown || true
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8080/health > /dev/null; then echo "backend ready"; exit 0; fi
+            sleep 1
+          done
+          echo "backend 没起来"; cat /tmp/server.log; exit 1
+
+      - name: 装 web 依赖并起 dev server
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          nohup pnpm dev > /tmp/vite.log 2>&1 &
+          disown || true
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5273/ > /dev/null; then echo "vite ready"; exit 0; fi
+            sleep 1
+          done
+          echo "vite 没起来"; cat /tmp/vite.log; exit 1
+
+      # headless Chrome + CDP:看板卡片 / 视图日期 / 游戏代码列 / 上传图片鉴权
+      - name: 跑浏览器端验证脚本
+        run: |
+          mkdir -p scripts/.shots
+          CHROME="$(command -v google-chrome || command -v chromium || command -v chrome)"
+          echo "chrome = $CHROME"
+          "$CHROME" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
+            --remote-debugging-port=9333 --user-data-dir=$PWD/scripts/.chrome-profile \
+            --window-size=1600,900 http://127.0.0.1:5273/login > /tmp/chrome.log 2>&1 &
+          sleep 5
+          node scripts/verify-dashboard-order-stats.js http://127.0.0.1:9333 scripts/.shots
+          node scripts/verify-view-date-filter.js http://127.0.0.1:9333 scripts/.shots
+          node scripts/verify-step5-fixes.js http://127.0.0.1:9333 scripts/.shots
+          node scripts/verify-upload-auth-image.js http://127.0.0.1:9333 scripts/.shots

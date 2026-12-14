@@ -23,6 +23,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 共用的 DB / Redis 调用(本机走 docker,CI 走直连)
+. (Join-Path $PSScriptRoot 'lib\db.ps1')
 $script:Checks = 0
 $script:Failures = 0
 $script:Skips = 0
@@ -104,9 +107,7 @@ function Invoke-Upload {
 
 function Invoke-Psql {
   param([Parameter(Mandatory = $true)][string]$Sql)
-  $out = & docker exec $PgContainer psql -U $PgUser -d $PgDb -q -t -A -v ON_ERROR_STOP=1 -c $Sql
-  if ($LASTEXITCODE -ne 0) { throw "psql 失败(exit=$LASTEXITCODE): $Sql" }
-  return (($out | Out-String).Trim())
+  return Invoke-CrmPsql -Sql $Sql -Container $PgContainer -User $PgUser -DbName $PgDb
 }
 
 # ---------------------------------------------------------------- 断言

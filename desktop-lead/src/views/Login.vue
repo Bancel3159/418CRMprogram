@@ -4,7 +4,7 @@
     <div class="brand">
       <div class="brand-mark">海外</div>
       <div class="brand-text">
-        <div class="brand-title">418前端注册提交</div>
+        <div class="brand-title">418 前端注册提交</div>
         <div class="brand-sub">Registration Submission</div>
       </div>
     </div>

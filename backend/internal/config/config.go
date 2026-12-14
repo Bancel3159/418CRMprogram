@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -77,7 +78,9 @@ func Load() (*Config, error) {
 	// 尝试加载 .env（如果存在）
 	_ = godotenv.Load()
 
-	viper.SetEnvPrefix("CRM")
+	// 注意：下面的 key 本身已经带 CRM_ 前缀，**不能**再 SetEnvPrefix("CRM")，
+	// 否则 viper 查的是 CRM_CRM_xxx，.env / 环境变量里的 CRM_* 全部读不到
+	// （曾因此让 JWT 密钥长期停在下面的硬编码默认值上）。
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 
@@ -125,6 +128,24 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// 公开过的示例密钥（源码默认值 / .env.example）：用它们等于没有密钥，任何人都能自签 token
+var insecureJWTSecrets = map[string]bool{
+	"change-me-in-production":        true,
+	"change-me-in-production-please": true,
+}
+
+// ValidateServer 服务进程启动前的安全校验：JWT 密钥必须是真的。
+// seed / migrate 这类离线工具不需要密钥，不调用它。
+func (c *Config) ValidateServer() error {
+	if c.JWT.Secret == "" || insecureJWTSecrets[c.JWT.Secret] {
+		return errors.New("CRM_JWT_SECRET 未配置或仍是示例值，请在 backend/.env 里换成随机密钥（至少 32 位）")
+	}
+	if len(c.JWT.Secret) < 32 {
+		return errors.New("CRM_JWT_SECRET 太短，至少 32 位")
+	}
+	return nil
 }
 
 func getEnv(key, def string) string {

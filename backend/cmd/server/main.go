@@ -20,6 +20,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("配置加载失败: %v", err)
 	}
+	if err := cfg.ValidateServer(); err != nil {
+		log.Fatalf("配置校验失败: %v", err)
+	}
+	if cfg.Turnstile.SecretKey == "" {
+		log.Printf("⚠️ Turnstile 未配置：登录没有验证码保护（前端也未接入验证码控件）")
+	}
 
 	// 2. 初始化日志
 	logger.Init(cfg.Log.Level)

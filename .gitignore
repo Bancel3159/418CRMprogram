@@ -35,6 +35,9 @@ logs/
 # Runtime uploads (用户上传的文件不进仓库)
 backend/uploads/
 
+# 数据库备份(pg_dump 产物)
+backend/backups/
+
 # 本地调试残留
 drawer_check.txt
 players*.json

@@ -1,0 +1,33 @@
+# 换行符策略
+#
+# 背景:仓库里存的是 LF,但本机 core.autocrlf=true —— 每次提交都会看到
+# "LF will be replaced by CRLF the next time Git touches it" 的警告,
+# 不同人的工作区换行还不一样。这里固定下来:
+#   - 源码 / 配置 / 文档:仓库存 LF,检出也是 LF
+#   - Windows 批处理与 PowerShell 脚本:检出用 CRLF(双击能跑)
+#   - 二进制文件:不参与换行转换
+
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.dump binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary

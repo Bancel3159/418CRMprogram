@@ -1039,6 +1039,88 @@ deleteView(id)      // DELETE /list-views/:id
 
 ---
 
+## 6.20 2026-12-14 全面体检修复(7 步,按顺序做完)
+
+用户让「从头到尾体检一遍」,按报告顺序修了 7 步。**每一步都端到端验证过**(打接口 + 看 DB 行 + 无头 Chrome 看渲染)。
+
+### 6.20.1 配置与密钥(第 2 步)
+
+- `.env` 之前完全不生效:`getEnv` 用了 `viper.SetEnvPrefix("CRM")` + key 里又带 `CRM_` 前缀 → 查的是 `CRM_CRM_xxx`,
+  一直落在源码默认值上(JWT 密钥就是源码里的公开默认值)。
+  **修法**:去掉 `SetEnvPrefix`,只保留 `SetEnvKeyReplacer(".", "_")` + `AutomaticEnv()`
+- JWT 密钥换成随机值,只写进 `backend/.env`(不入库);换完旧 token 全部失效
+- Turnstile:公网模式但没配 secret → 校验恒失败;现在没配 secret 时**直接跳过校验**(本地开发用)
+
+### 6.20.2 范围校验(第 3 步)
+
+- 口径统一在 `backend/internal/api/scope.go`:
+  admin 不限 / 主管=自己+**递归**下属 / 组长=自己+**直属**下属 / 员工=自己
+- 补了:订单详情 / 人工绑定 / 删订单 / 标付费 / 标流失 / 9 个统计接口
+- 排行榜按「可见用户」过滤行(lead 可见 ≠ creator / claimer 可见)
+- 验证:`scripts/verify-scope-guards.ps1`(228 项断言)
+
+### 6.20.3 首单 / 时区 / 视图日期(第 4 步)
+
+- **首单**:批量入库时本批还没落库,只查 DB 会把同一玩家的多笔充值全标成首单(A 组业绩被放大)。
+  修法:按 `(order_time, 原始行序)` 处理 + 内存记本批已判首单的 `(game_id, player_id)`
+- **时区**:不带时区的时间一律 `time.ParseInLocation(..., time.Local)`(原来 `time.Parse` 按 UTC,差 8 小时)
+- **视图日期**:后端支持毫秒 / 秒时间戳(`>= 1e11` 判毫秒);前端日期选择器改
+  `v-model:formatted-value` + `value-format="yyyy-MM-dd"`(存字符串)
+- ⚠️ 顺带修了个 500:`applyViewFiltersGORM` 把带前导 `" AND "` 的片段直接塞给 GORM `Where` →
+  拼出 `WHERE ( AND ...)`。**带筛选条件的视图在订单 / 注册 / 对接池三个列表上从来没生效过**。
+  修法:`q.Where(strings.TrimPrefix(clause, " AND "), args...)`
+
+### 6.20.4 列表显示与旧链接(第 5 步)
+
+- `field_definitions.order.game_code` 补 `source_key: "game.code"` —— 之前回落到按 code 取值,
+  而订单 JSON 里没有 `game_code` 字段 → 「游戏代码」列整列「—」
+- 订单 / 注册列表的 Game 预加载改 `Unscoped()` —— 85 笔订单里 24 笔的游戏已软删,不这样还是「—」
+- `useFieldView` 对外暴露的是**候选列表**而不是接口原始列表 —— 注册列表排除了「对接池」,
+  但切换器里还能选到它,点了却静默回落(切换器与实际能切的不一致)
+- `/system/partners` 重定向不再带 `?tab=partners`(那个 tab 早没了 → 白屏);游戏管理页的 tab 改成白名单取值
+
+### 6.20.5 唯一索引 / 行锁 / 导入上限(第 6 步)
+
+- `orders` 补部分唯一索引 `(game_id, order_no) WHERE deleted_at IS NULL`
+  ⚠️ **不能用 GORM 的 `uniqueIndex` tag**:GORM v1.31 的迁移器解析了 tag 里的 `where` 选项但建索引时不用它,
+  建出来会是全表唯一索引 —— 软删掉的订单会占住 (game_id, order_no),重新导入会被静默跳过。
+  现在由 `cmd/migrate` 用显式 SQL 建
+- 认领的行锁之前是 `tx.Set("gorm:query_option", "FOR UPDATE")` —— **GORM v1 的写法,v2 里不生效**,
+  等于没锁,两个人能同时认领成功。改成 `tx.Clauses(clause.Locking{Strength: "UPDATE"})`
+- 上传文件大小上限 20MB(`internal/api/upload_limit.go`,三层防护);超限返回 413
+- 导入汇总用 `RowsAffected` 记 inserted —— `ON CONFLICT DO NOTHING` 下冲突的行 GORM 也返回 success,
+  之前用 `len(batch)` 记会把冲突行算成「已插入」
+
+### 6.20.6 备份脚本 + 最小 CI(第 7 步)
+
+- `backend/scripts/backup-db.ps1`:容器内 `pg_dump -Fc` → `docker cp` 拷回本机(⚠️ 不要用 PowerShell 管道重定向二进制),
+  校验 TOC 条数,保留 14 天 / 30 份,`-Restore` 可恢复到指定库
+- `.github/workflows/ci.yml`:后端 vet+build+test、web 类型检查+构建、**迁移在空库上跑通**(PG16+Redis7 服务容器)
+- `.gitattributes`:源码固定 LF,`.ps1` / `.bat` 检出用 CRLF(之前 `core.autocrlf=true` 且没有这个文件,
+  每次提交都刷 "LF will be replaced by CRLF" 警告)
+
+### 6.20.7 本轮新增的验证脚本
+
+| 脚本 | 覆盖 | 断言数 |
+|------|------|--------|
+| `scripts/verify-scope-guards.ps1` | 范围校验(订单 / 付费 / 流失 / 统计) | 228 |
+| `scripts/verify-order-import-fixes.ps1` | 首单标记 / 时区 / 视图日期单位 / 视图筛选不 500 | 41 |
+| `scripts/verify-view-date-filter.js` | 视图编排页日期条件的回显与保存(headless Chrome) | 9 |
+| `scripts/verify-step5-fixes.js` | 游戏代码列 / 视图切换器 / 旧链接白屏 | 12 |
+| `scripts/verify-import-guards.ps1` | 唯一索引 / 认领行锁 / 导入上限 / 汇总计数 | 18 |
+
+### 6.20.8 还没修的(报告里列了但不在 7 步内)
+
+- `/orders/stats` 的 **A/B 分账、待归属数、付费人数、趋势都不套用 `game_id` / 日期筛选**;
+  且看板传的是 `start` / `end`,后端只认 `start_date` / `end_date` → 看板「订单数据」卡片其实是全量数字
+- `top-staff` / `top-maintainer` 的 raw JOIN 不过滤软删用户
+- 对接池列表 B 员工能看见待认领注册,但 `GET /leads/:id` 对范围外注册返回 403
+  (`desktop-follow/src/views/Pool.vue` 的「查看详情」是死按钮)
+- WS Hub 死锁、webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权、
+  桌面端 401 跳转与上传地址、无 CSP、文档漂移、验证脚本假绿、`dev-stop.ps1` 旧端口
+
+---
+
 ## 7. 踩过的坑(下次别再栽)
 
 ### 7.1 Rust 改动后必须手动 cargo build
@@ -1519,9 +1601,14 @@ cargo build
 # 看 DB 表
 docker exec crm-postgres psql -U crm -d crm_db -c "\dt"
 
+# 备份 / 恢复数据库(备份在 backend\backups\,保留 14 天 / 30 份)
+cd E:\MyProject\418CRMprogram\backend
+.\scripts\backup-db.ps1
+.\scripts\backup-db.ps1 -Restore -RestoreFile .\backups\crm_20261214_120000.dump
+
 # 改 .env 后需要重启后端 / Vite / Tauri
 ```
 
 ---
 
-**最后更新**:2026-12-08 · **P19 多维表格落地**(6.19.16):列表页加**视图切换器**(玩家/订单/注册列表/后端「我的玩家」,单视图时显示成标签保证可见,切换后列 + 筛选 + 排序一起换);`list_views` 加 **filters / sorts** 两列,新增 `backend/internal/api/view_rules.go` 规则引擎(每个 entity 一张「字段 → SQL 表达式」映射表,配置里塞不进 SQL;列表接口收 `view_id` 才套用规则,总数也跟着筛);`ListViewEditor` 加「筛选条件」「排序」两张卡片;**玩家角色名进玩家表**(`PlayerSummary.latest_player_game_name`,玩家聚合 SQL 重写成 CTE + LATERAL,顺带干掉每行 4 次的 N+1 查询并补上 `first_paid_at`/`last_paid_at`);视图友好名统一抽到 `web/src/utils/viewNames.ts` · 前一轮:**P18.3 字段库改多维表格形态**(6.19.15):字段库按「语义键+值形态」分组(102 个落点 → 60 行,「玩家 ID」只占一行 + 标出在哪 4 张表);新增 `field_definitions.description` 白话说明列(出厂 60 条,解决「一堆同名字段分不清」);显示名改成**点一下就地改**(整组同义字段一次同步);「使用于」改成**行内视图复选框**(勾上=该列表显示/取消=隐藏,直接写 view.fields);视图友好名映射(「默认视图」→ 玩家列表/订单列表/我的玩家);顺带修 `lead.game_id` 在列表渲染成原始 ID 的坑(source_key='game' → 显示游戏名) · 前一轮:**P18.2 视图升为一等公民**(6.19.13):视图编排改成「数据表 → 视图 → 字段」三层,补齐视图新建/复制/重命名/删除/设默认(后端 API 早就齐了,是前端没接 —— 见 6.19.13);字段库「使用于」从只读改成双向,可把字段直接加入/移出任意视图的字段池;`ListViewEditor` 加 `viewId` prop(之前只能取默认视图,拿不到非默认视图);新增坑 7.28(重写组件时把弹窗模板弄丢 → 按钮点了没反应,教训:先在用户真实浏览器里点一次,reload 后好了就是用户 bundle 旧)· 待办 6.19.14:列表页视图切换器 + 视图筛选器(多维表格体验的另一半,等用户拍板) · 前一轮:P18.1 字段语义键重划 + 同义组标签统一(6.19.11 / 6.19.12):字段库加 `value_shape`(单值/多值/ID)列,同义判定改为「语义键 + 值形态」同时相同 —— 修掉「前端GS/后端GS」在字段库里有 5 个且含义不清的问题(ID / 名字 / 多值列表拆成三组,`released_by` 释放人独立),ID 类显示名加「 ID」后缀消歧;7 个同义组的出厂显示名统一(order 视角「关联注册」组去掉冗余「注册」前缀,`game_code`→游戏代码,`latest_username`→社交平台用户名,`lead_status`→注册状态),让「改一处全端生效」真正成立 · 更前:P18 字段中心(6.19):新增 `field_definitions` 表做字段定义唯一真相源 + `list_views` 加 view_kind/client 维度 + 显示名继承链 + 配置中心重组为「字段库/视图编排/字典管理/货币管理」+ 公共 formatters.ts + 扩展字段并入注册表 · P17 币种注册表 + 上传模板字段映射全量化 + 玩家手动导入页(6.18)。
+**最后更新**:2026-12-14 · **全面体检修复 7 步**(6.20):`.env` 之前完全不生效(viper 前缀重复 → 一直用源码默认的 JWT 密钥)、订单/付费/流失/统计补齐范围校验、批量入库的首单标记(同一批多笔充值全被算成首单)、不带时区的时间一律按本地时区解析、视图日期值统一成 `yyyy-MM-dd` 字符串(顺带修掉带筛选的视图在订单/注册/对接池三个列表上直接 500 的老 bug)、订单列表「游戏代码」列整列为「—」、认领注册的行锁是 GORM v1 写法等于没锁、`orders` 补部分唯一索引 `(game_id, order_no)`、导入文件 20MB 上限、数据库备份脚本 + 最小 CI(空库跑迁移)+ `.gitattributes` · 前一轮:**P19 多维表格落地**(6.19.16):列表页加**视图切换器**(玩家/订单/注册列表/后端「我的玩家」,单视图时显示成标签保证可见,切换后列 + 筛选 + 排序一起换);`list_views` 加 **filters / sorts** 两列,新增 `backend/internal/api/view_rules.go` 规则引擎(每个 entity 一张「字段 → SQL 表达式」映射表,配置里塞不进 SQL;列表接口收 `view_id` 才套用规则,总数也跟着筛);`ListViewEditor` 加「筛选条件」「排序」两张卡片;**玩家角色名进玩家表**(`PlayerSummary.latest_player_game_name`,玩家聚合 SQL 重写成 CTE + LATERAL,顺带干掉每行 4 次的 N+1 查询并补上 `first_paid_at`/`last_paid_at`);视图友好名统一抽到 `web/src/utils/viewNames.ts` · 前一轮:**P18.3 字段库改多维表格形态**(6.19.15):字段库按「语义键+值形态」分组(102 个落点 → 60 行,「玩家 ID」只占一行 + 标出在哪 4 张表);新增 `field_definitions.description` 白话说明列(出厂 60 条,解决「一堆同名字段分不清」);显示名改成**点一下就地改**(整组同义字段一次同步);「使用于」改成**行内视图复选框**(勾上=该列表显示/取消=隐藏,直接写 view.fields);视图友好名映射(「默认视图」→ 玩家列表/订单列表/我的玩家);顺带修 `lead.game_id` 在列表渲染成原始 ID 的坑(source_key='game' → 显示游戏名) · 前一轮:**P18.2 视图升为一等公民**(6.19.13):视图编排改成「数据表 → 视图 → 字段」三层,补齐视图新建/复制/重命名/删除/设默认(后端 API 早就齐了,是前端没接 —— 见 6.19.13);字段库「使用于」从只读改成双向,可把字段直接加入/移出任意视图的字段池;`ListViewEditor` 加 `viewId` prop(之前只能取默认视图,拿不到非默认视图);新增坑 7.28(重写组件时把弹窗模板弄丢 → 按钮点了没反应,教训:先在用户真实浏览器里点一次,reload 后好了就是用户 bundle 旧)· 待办 6.19.14:列表页视图切换器 + 视图筛选器(多维表格体验的另一半,等用户拍板) · 前一轮:P18.1 字段语义键重划 + 同义组标签统一(6.19.11 / 6.19.12):字段库加 `value_shape`(单值/多值/ID)列,同义判定改为「语义键 + 值形态」同时相同 —— 修掉「前端GS/后端GS」在字段库里有 5 个且含义不清的问题(ID / 名字 / 多值列表拆成三组,`released_by` 释放人独立),ID 类显示名加「 ID」后缀消歧;7 个同义组的出厂显示名统一(order 视角「关联注册」组去掉冗余「注册」前缀,`game_code`→游戏代码,`latest_username`→社交平台用户名,`lead_status`→注册状态),让「改一处全端生效」真正成立 · 更前:P18 字段中心(6.19):新增 `field_definitions` 表做字段定义唯一真相源 + `list_views` 加 view_kind/client 维度 + 显示名继承链 + 配置中心重组为「字段库/视图编排/字典管理/货币管理」+ 公共 formatters.ts + 扩展字段并入注册表 · P17 币种注册表 + 上传模板字段映射全量化 + 玩家手动导入页(6.18)。

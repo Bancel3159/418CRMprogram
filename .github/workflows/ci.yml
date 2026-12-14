@@ -1,0 +1,121 @@
+name: CI
+
+# 推 main / 提 PR 时跑:后端 vet+build+test、web 类型检查+构建、迁移在空库上跑通
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: 后端 vet / build / test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      # 目前还没有单元测试 —— 这一步先占位,以后有测试会自动跑起来
+      - name: go test
+        run: go test ./...
+
+  web:
+    name: web 类型检查 + 构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 类型检查
+        run: pnpm exec vue-tsc --noEmit
+
+      - name: 构建
+        run: pnpm run build
+
+  migrate:
+    name: 迁移在空库上跑通
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm
+          POSTGRES_PASSWORD: crm_password
+          POSTGRES_DB: crm_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      # AutoMigrate + 字段中心种子 + orders 唯一索引
+      # 目的:schema 跟模型对不上时,这里会先挂掉
+      - name: 跑迁移(空库)
+        working-directory: backend
+        env:
+          CRM_DATABASE_HOST: localhost
+          CRM_DATABASE_PORT: 5432
+          CRM_DATABASE_USER: crm
+          CRM_DATABASE_PASSWORD: crm_password
+          CRM_DATABASE_DBNAME: crm_db
+          CRM_DATABASE_SSLMODE: disable
+          CRM_REDIS_HOST: localhost
+          CRM_REDIS_PORT: 6379
+          CRM_JWT_SECRET: ci-only-not-a-real-secret
+        run: go run ./cmd/migrate
+
+      # 迁移后再确认关键表都在
+      - name: 关键表存在
+        working-directory: backend
+        env:
+          PGPASSWORD: crm_password
+        run: |
+          for t in users leads orders list_views field_definitions upload_templates; do
+            psql -h localhost -U crm -d crm_db -c "SELECT to_regclass('public.$t') AS $t;" || exit 1
+          done

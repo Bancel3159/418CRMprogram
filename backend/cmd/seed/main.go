@@ -96,14 +96,16 @@ func main() {
 
 	log.Println("✅ 种子数据写入完成")
 
-	// 4. 初始化列表视图默认配置（玩家 / 订单各自的「默认视图」）
-	log.Println("🌱 开始初始化列表视图默认配置...")
+	// 4. P17 字段中心：字段注册表 + 视图编排（含旧数据迁移）
+	log.Println("🌱 开始初始化字段中心（字段注册表 + 视图编排）...")
 	// 拿到 admin 的 router 实例(只要 DB 字段)
 	tmpRouter := &api.Router{DB: db}
-	if err := api.SeedListViewsForCLI(tmpRouter, admin.ID); err != nil {
-		log.Printf("❌ 初始化列表视图失败: %v", err)
+	res, err := api.MigrateFieldCenterForCLI(tmpRouter, admin.ID)
+	if err != nil {
+		log.Printf("❌ 字段中心初始化失败: %v", err)
 	} else {
-		log.Println("✓ 列表视图默认配置就绪")
+		log.Printf("✓ 字段注册表就绪: %d 个字段(新增 %d) | 视图 %d 个(label 收敛 %d) | 旧扩展字段迁移 %d",
+			res.FieldsTotal, res.FieldsSeeded, res.ViewsTotal, res.ViewsLabelFixed, res.ExtFieldsMoved)
 	}
 
 	log.Println("✅ 所有种子写入完成")

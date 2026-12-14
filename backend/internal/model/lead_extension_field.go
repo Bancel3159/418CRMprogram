@@ -6,27 +6,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// FieldType 扩展字段类型
-type FieldType string
-
-const (
-	FieldTypeText     FieldType = "text"     // 单行文本
-	FieldTypeTextarea FieldType = "textarea" // 多行文本
-	FieldTypeNumber   FieldType = "number"   // 数字
-	FieldTypeSelect   FieldType = "select"   // 下拉(从 options 列表)
-	FieldTypeDate     FieldType = "date"     // 日期
-)
-
-// IsValid 校验
-func (t FieldType) IsValid() bool {
-	switch t {
-	case FieldTypeText, FieldTypeTextarea, FieldTypeNumber, FieldTypeSelect, FieldTypeDate:
-		return true
-	}
-	return false
-}
-
-// LeadExtensionField 扩展字段定义(admin 配置,所有用户提交注册时按定义渲染)
+// LeadExtensionField 扩展字段定义（admin 配置,所有用户提交注册时按定义渲染）
+//
+// ⚠️ P17 字段中心后本表已「退役」：
+//   - 新的字段定义统一存在 field_definitions 表（storage=jsonb 即为扩展字段）
+//   - /lead-extension-fields 这组 API 已改为读写 field_definitions
+//   - 本表保留仅用于：① 读旧数据做一次性迁移 ② AutoMigrate 不删历史表
 //
 // 设计目的:
 //   - 默认注册表只有 13 个核心字段
@@ -42,9 +27,9 @@ type LeadExtensionField struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	Code      string    `gorm:"size:50;uniqueIndex;not null" json:"code"`   // 字段 key(英文/拼音,作为 JSON key)
 	Label     string    `gorm:"size:100;not null" json:"label"`            // 字段显示名(中文)
-	Type      FieldType `gorm:"size:20;not null" json:"type"`               // 字段类型
+	Type      FieldDataType `gorm:"size:20;not null" json:"type"`           // 字段类型
 	Required  bool      `gorm:"not null;default:false" json:"required"`     // 是否必填
-	Enabled   bool      `gorm:"not null;default:true;index" json:"enabled"` // 是否启用
+	Enabled   bool      `gorm:"not null;index" json:"enabled"` // 是否启用（GORM 不写 default:true，否则零值 false 会被 DB 默认值覆盖）
 	Sort      int       `gorm:"not null;default:0" json:"sort"`            // 排序
 	Options   JSONB     `gorm:"type:jsonb" json:"options"`                  // select 时的候选项 [{"label":"微信","value":"wechat"}]
 	DictCategory string `gorm:"size:50" json:"dict_category"`               // 引用字典分类(type=select 时); 设置后从字典表实时拉选项

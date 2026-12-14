@@ -1,7 +1,7 @@
 package api
 
 import (
-	"fmt"
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,7 +31,9 @@ type PlayerSummary struct {
 	LatestRegion    string `json:"latest_region"`     // 最新 lead 的区服
 	LatestChannel   string `json:"latest_channel"`    // 最新 lead 的渠道
 	LatestPlayerAge int    `json:"latest_player_age"` // 最新 lead 的玩家年龄(0 = 未填)
-	LeadStatus      string `json:"lead_status"`       // 最新 lead 的状态(pending/claimed/archived)
+	// LatestPlayerGameName 最新 lead 的玩家角色名(游戏里的角色名,不是社交平台用户名)
+	LatestPlayerGameName string `json:"latest_player_game_name"`
+	LeadStatus           string `json:"lead_status"` // 最新 lead 的状态(pending/claimed/archived)
 
 	LeadCount        int64   `json:"lead_count"`
 	OrderCount       int64   `json:"order_count"`
@@ -42,6 +44,8 @@ type PlayerSummary struct {
 	FirstLeadAt  *time.Time `json:"first_lead_at"`
 	LastLeadAt   *time.Time `json:"last_lead_at"`
 	LastFollowAt *time.Time `json:"last_follow_at"`
+	FirstPaidAt  *time.Time `json:"first_paid_at"`
+	LastPaidAt   *time.Time `json:"last_paid_at"`
 
 	// 人员相关
 	CreatorIDs   []uint   `json:"creator_ids"`
@@ -168,79 +172,154 @@ func (r *Router) playerList(c *gin.Context) {
 		}
 	}
 
-	// 玩家总人数(GROUP BY 后)
-	var total int64
-	r.DB.Raw("SELECT COUNT(*) FROM (SELECT 1 FROM (?) AS l GROUP BY l.player_id, l.game_id) AS p", base).Scan(&total)
-
 	// 聚合查询 —— GROUP BY player_id, game_id,取最新 lead 的 username/country/is_target/extension
 	// 用窗口函数取第一条(最新 lead)的信息
+	//
+	// P19：订单聚合与最后跟进时间改到 SQL 里算（LATERAL 子查询），
+	//      这样「按总金额排序 / 按最后跟进排序」才能在数据库层完成，
+	//      也顺带干掉了原来每行 4 次的 N+1 查询。
 	type rowAgg struct {
-		PlayerID        string
-		GameID          uint
-		LatestLeadID    uint
-		LatestUsername  string
-		LatestCountry   string
-		LatestIsTarget  string
-		LatestRegion    string
-		LatestChannel   string
-		LatestPlayerAge int
-		LeadStatus      string
-		LeadCount       int64
-		FirstLeadAt     time.Time
-		LastLeadAt      time.Time
-		Extension       []byte
-		CreatorIDs      string // array_agg
-		ClaimedByIDs    string // array_agg
-		LeadIDs         string // array_agg
+		PlayerID             string
+		GameID               uint
+		LatestLeadID         uint
+		LatestUsername       string
+		LatestPlayerGameName string
+		LatestCountry        string
+		LatestIsTarget       string
+		LatestRegion         string
+		LatestChannel        string
+		LatestPlayerAge      int
+		LeadStatus           string
+		LeadCount            int64
+		FirstLeadAt          time.Time
+		LastLeadAt           time.Time
+		Extension            []byte
+		CreatorIDs           string // array_agg
+		ClaimedByIDs         string // array_agg
+		LeadIDs              string // array_agg
+		OrderCount           int64
+		PaidOrderCount       int64
+		TotalOrderAmount     float64
+		FirstPaidAt          sql.NullTime
+		LastPaidAt           sql.NullTime
+		LastFollowAt         sql.NullTime
 	}
+
+	// 视图筛选 / 排序（P19）：只在请求带了 view_id 时生效
+	viewEntity, viewFilters, viewSorts := r.viewRulesFromRequest(c)
+	if viewEntity != model.ListViewEntityPlayer && viewEntity != model.ListViewEntityFollowPlayer {
+		// 传了别的实体的视图 id —— 不套用规则
+		viewFilters, viewSorts = nil, nil
+	}
+	filterSQL, filterArgs := buildFilterSQL(viewEntity, viewFilters)
+	sortSQL := buildSortSQL(viewEntity, viewSorts, "a.last_lead_at DESC")
 
 	// raw SQL 一次取齐(player 行级聚合)
 	// base 作为子查询直接嵌进 CTE
-	q := `
-		WITH leads_filtered AS (?) 
+	inner := `
+		WITH leads_filtered AS (?),
+		agg AS (
+			SELECT
+				l.player_id,
+				l.game_id,
+				(SELECT id FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1) AS latest_lead_id,
+				COALESCE((SELECT player_username FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_username,
+				COALESCE((SELECT player_game_name FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_player_game_name,
+				COALESCE((SELECT player_country FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_country,
+				COALESCE((SELECT is_target FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_is_target,
+				COALESCE((SELECT region FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_region,
+				COALESCE((SELECT channel FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_channel,
+				COALESCE((SELECT player_age FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), 0) AS latest_player_age,
+				COALESCE((SELECT status FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1), '') AS lead_status,
+				COUNT(*) AS lead_count,
+				MIN(l.created_at) AS first_lead_at,
+				MAX(l.created_at) AS last_lead_at,
+				(SELECT extension FROM leads_filtered lf
+				   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
+				   ORDER BY lf.created_at DESC LIMIT 1) AS extension,
+				COALESCE(array_agg(DISTINCT l.creator_id), '{}') AS creator_ids,
+				COALESCE(array_agg(DISTINCT l.claimed_by) FILTER (WHERE l.claimed_by IS NOT NULL), '{}') AS claimed_by_ids,
+				COALESCE(array_agg(l.id ORDER BY l.id), '{}') AS lead_ids
+			FROM leads_filtered l
+			GROUP BY l.player_id, l.game_id
+		)
 		SELECT
-			l.player_id,
-			l.game_id,
-			(SELECT id FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1) AS latest_lead_id,
-			COALESCE((SELECT player_username FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_username,
-			COALESCE((SELECT player_country FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_country,
-			COALESCE((SELECT is_target FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_is_target,
-			COALESCE((SELECT region FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_region,
-			COALESCE((SELECT channel FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS latest_channel,
-			COALESCE((SELECT player_age FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), 0) AS latest_player_age,
-			COALESCE((SELECT status FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1), '') AS lead_status,
-			COUNT(*) AS lead_count,
-			MIN(l.created_at) AS first_lead_at,
-			MAX(l.created_at) AS last_lead_at,
-			(SELECT extension FROM leads_filtered lf
-			   WHERE lf.player_id = l.player_id AND lf.game_id = l.game_id
-			   ORDER BY lf.created_at DESC LIMIT 1) AS extension,
-			COALESCE(array_agg(DISTINCT l.creator_id), '{}') AS creator_ids,
-			COALESCE(array_agg(DISTINCT l.claimed_by) FILTER (WHERE l.claimed_by IS NOT NULL), '{}') AS claimed_by_ids,
-			COALESCE(array_agg(l.id ORDER BY l.id), '{}') AS lead_ids
-		FROM leads_filtered l
-		GROUP BY l.player_id, l.game_id
-		ORDER BY MAX(l.created_at) DESC
-		LIMIT ? OFFSET ?
-	`
-	_ = fmt.Sprintf // 保留 import 占位(下文未直接用,但 fmt 是 stringer 需要)
-	rows, err := r.DB.Raw(q, base, pageSize, (page-1)*pageSize).Rows()
+			a.player_id,
+			a.game_id,
+			a.latest_lead_id,
+			a.latest_username,
+			a.latest_player_game_name,
+			a.latest_country,
+			a.latest_is_target,
+			a.latest_region,
+			a.latest_channel,
+			a.latest_player_age,
+			a.lead_status,
+			a.lead_count,
+			a.first_lead_at,
+			a.last_lead_at,
+			a.extension,
+			a.creator_ids,
+			a.claimed_by_ids,
+			a.lead_ids,
+			COALESCE(ord.order_count, 0) AS order_count,
+			COALESCE(ord.paid_order_count, 0) AS paid_order_count,
+			COALESCE(ord.total_order_amount, 0) AS total_order_amount,
+			ord.first_paid_at,
+			ord.last_paid_at,
+			fol.last_follow_at
+		FROM agg a
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*) AS order_count,
+				COUNT(*) FILTER (WHERE o.status = 'paid') AS paid_order_count,
+				COALESCE(SUM(o.amount) FILTER (WHERE o.status = 'paid'), 0) AS total_order_amount,
+				MIN(o.order_time) FILTER (WHERE o.status = 'paid') AS first_paid_at,
+				MAX(o.order_time) FILTER (WHERE o.status = 'paid') AS last_paid_at
+			FROM orders o
+			WHERE o.player_id = a.player_id AND o.game_id = a.game_id AND o.deleted_at IS NULL
+		) ord ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT MAX(fr.created_at) AS last_follow_at
+			FROM lead_follow_records fr
+			JOIN leads l2 ON l2.id = fr.lead_id
+			WHERE l2.player_id = a.player_id AND l2.game_id = a.game_id AND fr.deleted_at IS NULL
+		) fol ON TRUE
+		WHERE 1 = 1` + filterSQL
+
+	// 总数也要套用筛选 —— 否则筛选后分页器显示的条数不对
+	countArgs := make([]interface{}, 0, len(filterArgs)+1)
+	countArgs = append(countArgs, base)
+	countArgs = append(countArgs, filterArgs...)
+	var total int64
+	if err := r.DB.Raw("SELECT COUNT(*) FROM ("+inner+") AS t", countArgs...).Scan(&total).Error; err != nil {
+		response.ServerError(c, "查询失败: "+err.Error())
+		return
+	}
+
+	dataArgs := make([]interface{}, 0, len(filterArgs)+3)
+	dataArgs = append(dataArgs, base)
+	dataArgs = append(dataArgs, filterArgs...)
+	dataArgs = append(dataArgs, pageSize, (page-1)*pageSize)
+	q := inner + " ORDER BY " + sortSQL + " LIMIT ? OFFSET ?"
+	rows, err := r.DB.Raw(q, dataArgs...).Rows()
 	if err != nil {
 		response.ServerError(c, "查询失败: "+err.Error())
 		return
@@ -251,28 +330,35 @@ func (r *Router) playerList(c *gin.Context) {
 	for rows.Next() {
 		var ra rowAgg
 		if err := rows.Scan(
-			&ra.PlayerID, &ra.GameID, &ra.LatestLeadID, &ra.LatestUsername, &ra.LatestCountry,
-			&ra.LatestIsTarget, &ra.LatestRegion, &ra.LatestChannel, &ra.LatestPlayerAge, &ra.LeadStatus,
+			&ra.PlayerID, &ra.GameID, &ra.LatestLeadID, &ra.LatestUsername, &ra.LatestPlayerGameName,
+			&ra.LatestCountry, &ra.LatestIsTarget, &ra.LatestRegion, &ra.LatestChannel,
+			&ra.LatestPlayerAge, &ra.LeadStatus,
 			&ra.LeadCount, &ra.FirstLeadAt, &ra.LastLeadAt, &ra.Extension,
 			&ra.CreatorIDs, &ra.ClaimedByIDs, &ra.LeadIDs,
+			&ra.OrderCount, &ra.PaidOrderCount, &ra.TotalOrderAmount,
+			&ra.FirstPaidAt, &ra.LastPaidAt, &ra.LastFollowAt,
 		); err != nil {
 			response.ServerError(c, "扫描失败: "+err.Error())
 			return
 		}
 
 		p := PlayerSummary{
-			PlayerID:        ra.PlayerID,
-			GameID:          ra.GameID,
-			LatestUsername:  ra.LatestUsername,
-			LatestCountry:   ra.LatestCountry,
-			LatestIsTarget:  ra.LatestIsTarget,
-			LatestRegion:    ra.LatestRegion,
-			LatestChannel:   ra.LatestChannel,
-			LatestPlayerAge: ra.LatestPlayerAge,
-			LeadStatus:      ra.LeadStatus,
-			LeadCount:       ra.LeadCount,
-			FirstLeadAt:     &ra.FirstLeadAt,
-			LastLeadAt:      &ra.LastLeadAt,
+			PlayerID:             ra.PlayerID,
+			GameID:               ra.GameID,
+			LatestUsername:       ra.LatestUsername,
+			LatestPlayerGameName: ra.LatestPlayerGameName,
+			LatestCountry:        ra.LatestCountry,
+			LatestIsTarget:       ra.LatestIsTarget,
+			LatestRegion:         ra.LatestRegion,
+			LatestChannel:        ra.LatestChannel,
+			LatestPlayerAge:      ra.LatestPlayerAge,
+			LeadStatus:           ra.LeadStatus,
+			LeadCount:            ra.LeadCount,
+			FirstLeadAt:          &ra.FirstLeadAt,
+			LastLeadAt:           &ra.LastLeadAt,
+			OrderCount:           ra.OrderCount,
+			PaidOrderCount:       ra.PaidOrderCount,
+			TotalOrderAmount:     ra.TotalOrderAmount,
 		}
 		if ra.CreatorIDs != "" {
 			p.CreatorIDs = parsePgIntArray(ra.CreatorIDs)
@@ -284,49 +370,19 @@ func (r *Router) playerList(c *gin.Context) {
 			p.LeadIDs = parsePgIntArray(ra.LeadIDs)
 		}
 		p.LatestLeadID = ra.LatestLeadID
-		if len(ra.Extension) > 0 {
-			extStr := strings.Trim(string(ra.Extension), `"`)
-			extStr = strings.ReplaceAll(extStr, `\"`, `"`)
-			_ = extStr
+		if ra.FirstPaidAt.Valid {
+			t := ra.FirstPaidAt.Time
+			p.FirstPaidAt = &t
 		}
-
-		// 订单聚合:按 player_id + game_id
-		var paidCount int64
-		var totalCount int64
-		var totalAmount float64
-		r.DB.Model(&model.Order{}).
-			Where("player_id = ? AND game_id = ?", ra.PlayerID, ra.GameID).
-			Where("deleted_at IS NULL").
-			Count(&totalCount)
-		r.DB.Model(&model.Order{}).
-			Where("player_id = ? AND game_id = ? AND status = ?", ra.PlayerID, ra.GameID, model.OrderStatusPaid).
-			Where("deleted_at IS NULL").
-			Count(&paidCount)
-		r.DB.Model(&model.Order{}).
-			Where("player_id = ? AND game_id = ? AND status = ?", ra.PlayerID, ra.GameID, model.OrderStatusPaid).
-			Where("deleted_at IS NULL").
-			Select("COALESCE(SUM(amount), 0)").
-			Scan(&totalAmount)
-		p.OrderCount = totalCount
-		p.PaidOrderCount = paidCount
-		p.TotalOrderAmount = totalAmount
-		p.IsPaid = paidCount > 0
-
-		// 最后跟进时间(取该玩家所有 lead 中最后一次跟进)
-		// SQL 层用 COALESCE 把 NULL 替换成 epoch,Go 层比较避免 nil deref
-		var lastFollowAt *time.Time
-		var lastFollowRaw time.Time
-		tx := r.DB.Session(&gorm.Session{NewDB: true}).Model(&model.LeadFollowRecord{}).
-			Joins("JOIN leads ON leads.id = lead_follow_records.lead_id").
-			Where("leads.player_id = ? AND leads.game_id = ?", ra.PlayerID, ra.GameID).
-			Where("lead_follow_records.deleted_at IS NULL").
-			Select("COALESCE(MAX(lead_follow_records.created_at), '1970-01-01 00:00:00+00'::timestamptz)").
-			Scan(&lastFollowRaw)
-		if tx.Error == nil && !lastFollowRaw.Equal(time.Unix(0, 0).UTC()) {
-			t := lastFollowRaw
-			lastFollowAt = &t
+		if ra.LastPaidAt.Valid {
+			t := ra.LastPaidAt.Time
+			p.LastPaidAt = &t
 		}
-		p.LastFollowAt = lastFollowAt
+		if ra.LastFollowAt.Valid {
+			t := ra.LastFollowAt.Time
+			p.LastFollowAt = &t
+		}
+		p.IsPaid = ra.PaidOrderCount > 0
 
 		// Game 信息(代码 + 名称)—— 用 NewDB session 避免与 rows 迭代共用连接
 		// Unscoped:即使游戏被软删,玩家页也要能看到(避免空指针/字段缺失)

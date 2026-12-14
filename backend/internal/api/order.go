@@ -106,13 +106,20 @@ func (r *Router) orderList(c *gin.Context) {
 		}
 	}
 
+	// 视图筛选 / 排序(P19)
+	viewEntity, viewFilters, viewSorts := r.viewRulesFromRequest(c)
+	if viewEntity != model.ListViewEntityOrder {
+		viewFilters, viewSorts = nil, nil
+	}
+	q = r.applyViewFiltersGORM(q, model.ListViewEntityOrder, viewFilters)
+
 	var total int64
 	q.Count(&total)
 
 	var orders []model.Order
 	if err := q.Preload("Game").Preload("Lead").Preload("Lead.Creator").Preload("Lead.ClaimedByUser").
 		Preload("Partner").Preload("Importer").Preload("Attributor").
-		Order("orders.order_time DESC, orders.id DESC").
+		Order(buildSortSQL(model.ListViewEntityOrder, viewSorts, "orders.order_time DESC, orders.id DESC")).
 		Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize).
 		Find(&orders).Error; err != nil {
 		response.ServerError(c, "查询失败")

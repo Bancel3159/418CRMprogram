@@ -261,6 +261,7 @@ func (r *Router) setupRoutes() {
 			// GET 列表任何登录用户可用(列表页要拉默认视图);CRUD 仅 admin
 			authorized.GET("/list-views", r.listViewsList)
 			authorized.GET("/list-views/available-fields", r.listViewsAvailableFields)
+			authorized.GET("/list-views/filterable-fields", r.listViewsFilterableFields)
 			listViews := authorized.Group("/list-views")
 			listViews.Use(middleware.RequireAdmin())
 			{
@@ -270,6 +271,27 @@ func (r *Router) setupRoutes() {
 				listViews.DELETE("/:id", r.listViewsDelete)
 				listViews.POST("/:id/duplicate", r.listViewsDuplicate)
 				listViews.POST("/:id/set-default", r.listViewsSetDefault)
+			}
+			// ============ P17：字段注册表（字段中心）============
+			// 字段定义的唯一真相源：改显示名 / 开关 / 分组不用改代码重新编译
+			// GET 任何登录用户可读(列表页渲染需要);CRUD 仅 admin
+			authorized.GET("/field-definitions", r.fieldDefinitionList)
+			// 列表页一次拉完视图 + 字段(含最终显示名),省一次往返
+			authorized.GET("/field-context", r.fieldContext)
+			fieldDefs := authorized.Group("/field-definitions")
+			fieldDefs.Use(middleware.RequireAdmin())
+			{
+				fieldDefs.GET("/:id", r.fieldDefinitionGet)
+				fieldDefs.GET("/:id/usage", r.fieldDefinitionUsage)
+				fieldDefs.POST("", r.fieldDefinitionCreate)
+				fieldDefs.PUT("/:id", r.fieldDefinitionUpdate)
+				fieldDefs.DELETE("/:id", r.fieldDefinitionDelete)
+			}
+			// 恢复出厂显示名另开前缀 —— gin 不允许静态段与 :id 通配同层
+			fieldLabels := authorized.Group("/field-labels")
+			fieldLabels.Use(middleware.RequireAdmin())
+			{
+				fieldLabels.POST("/restore-defaults", r.fieldDefinitionRestoreDefaults)
 			}
 
 			// ============ P7：订单数据接入 ============
@@ -346,6 +368,7 @@ func (r *Router) listViewsDelete(c *gin.Context)           { r.listViewDelete(c)
 func (r *Router) listViewsDuplicate(c *gin.Context)        { r.listViewDuplicate(c) }
 func (r *Router) listViewsSetDefault(c *gin.Context)       { r.listViewSetDefault(c) }
 func (r *Router) listViewsAvailableFields(c *gin.Context)  { r.listViewAvailableFields(c) }
+func (r *Router) listViewsFilterableFields(c *gin.Context) { r.listViewFilterableFields(c) }
 
 // 用户管理
 func (r *Router) listUsers(c *gin.Context)         { r.userList(c) }

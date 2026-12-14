@@ -37,6 +37,9 @@ func GetAllModels() []interface{} {
 		// P10 列表视图(玩家 / 订单 列表字段可配置)
 		&ListView{},
 
+		// P17 字段注册表(全系统字段定义的唯一真相源)
+		&FieldDefinition{},
+
 		// P16 币种注册表(金额展示不再硬编码 ¥ / CNY)
 		&Currency{},
 	}

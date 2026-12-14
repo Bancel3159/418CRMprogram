@@ -102,12 +102,19 @@ func (r *Router) leadList(c *gin.Context) {
 		q = q.Where("creator_id IN ? OR claimed_by IN ?", ids, ids)
 	}
 
+	// 视图筛选(P19):请求带了 view_id 且视图属于注册表视角时才套用
+	viewEntity, viewFilters, viewSorts := r.viewRulesFromRequest(c)
+	if viewEntity != model.ListViewEntityLead {
+		viewFilters, viewSorts = nil, nil
+	}
+	q = r.applyViewFiltersGORM(q, model.ListViewEntityLead, viewFilters)
+
 	var total int64
 	q.Count(&total)
 
 	var leads []model.Lead
 	if err := q.Preload("Game").Preload("Creator").Preload("ClaimedByUser").
-		Order("id DESC").
+		Order(buildSortSQL(model.ListViewEntityLead, viewSorts, "id DESC")).
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&leads).Error; err != nil {
 		response.ServerError(c, "查询失败")
@@ -141,12 +148,19 @@ func (r *Router) poolList(c *gin.Context) {
 		}
 	}
 
+	// 视图筛选 / 排序(P19)
+	viewEntity, viewFilters, viewSorts := r.viewRulesFromRequest(c)
+	if viewEntity != model.ListViewEntityLead {
+		viewFilters, viewSorts = nil, nil
+	}
+	q = r.applyViewFiltersGORM(q, model.ListViewEntityLead, viewFilters)
+
 	var total int64
 	q.Count(&total)
 
 	var leads []model.Lead
 	if err := q.Preload("Game").Preload("Creator").
-		Order("id DESC").
+		Order(buildSortSQL(model.ListViewEntityLead, viewSorts, "id DESC")).
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&leads).Error; err != nil {
 		response.ServerError(c, "查询失败")

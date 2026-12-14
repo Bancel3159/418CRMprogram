@@ -141,7 +141,7 @@ func (r *Router) visibleLeadScope(c *gin.Context) (*gorm.DB, bool) {
 // clientRoleAllowed 各端允许登录的角色
 //
 // lead   = 前端提交端(A 部)
-// follow = 维护端(B 部)
+// follow = 后端(B 部)
 // web    = 主管后台(**只有 admin**,2026-11-04 起主管 / 组长也失去后台权限)
 var clientRoleAllowed = map[string][]model.Role{
 	"follow": {model.RoleAdmin, model.RoleBManager, model.RoleBLead, model.RoleBStaff},
@@ -169,7 +169,7 @@ func checkClientRole(client string, role model.Role) string {
 	case "follow":
 		return "该账号不属于维护部门,请用前端提交端登录"
 	case "lead":
-		return "该账号不属于前端部门,请用维护端登录"
+		return "该账号不属于前端部门,请用后端登录"
 	case "web":
 		return "该账号没有后台权限,请用对应端登录"
 	}

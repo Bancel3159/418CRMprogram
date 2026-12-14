@@ -184,8 +184,9 @@ func (r *Router) webhookReceive(c *gin.Context) {
 
 		orderTime := time.Now()
 		if v, ok := mapped["order_time"].(string); ok && v != "" {
+			// 不带时区的格式按服务端本地时区解析(time.Parse 会当成 UTC,差 8 小时)
 			for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
-				if t, err := time.Parse(layout, v); err == nil {
+				if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
 					orderTime = t
 					break
 				}

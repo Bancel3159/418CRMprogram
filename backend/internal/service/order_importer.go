@@ -114,8 +114,12 @@ func (imp *OrderImporter) ImportRows(ctx context.Context, rows []ParsedRow, opts
 	}
 
 	// 逐条归属(因匹配 lead 的逻辑需查询 DB)
-	for i := range toInsert {
-		if err := imp.Attributor.Attribute(&toInsert[i]); err != nil {
+	//
+	// 按 (order_time, 原始行序) 处理,并把「本批里同一玩家更早的订单」计入首单判定:
+	// 本批订单此刻还没落库,只查 DB 会把同一玩家的多笔充值全部标成首单(A 组业绩被放大)
+	batchFirst := map[string]int{}
+	for _, i := range OrderIndexesByTime(toInsert) {
+		if err := imp.Attributor.AttributeInBatch(&toInsert[i], batchFirst, i); err != nil {
 			summary.Failed++
 			continue
 		}

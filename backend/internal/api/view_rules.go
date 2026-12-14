@@ -471,7 +471,10 @@ func (r *Router) applyViewFiltersGORM(q *gorm.DB, entity model.ListViewEntityTyp
 	if clause == "" {
 		return q
 	}
-	return q.Where(clause, args...)
+	// buildFilterSQL 的片段自带前导 " AND "(给 raw SQL 拼在 "WHERE 1=1" 后面用),
+	// 交给 GORM 的 Where 必须是纯条件 —— 否则会拼出 "WHERE ( AND ...)" 语法错误,
+	// 订单 / 注册 / 对接池三个列表的视图筛选会直接 500。
+	return q.Where(strings.TrimPrefix(clause, " AND "), args...)
 }
 
 // applyViewSortsGORM 把排序规则加到 GORM 查询上
@@ -518,7 +521,7 @@ func twoNumbers(v any) (float64, float64, bool) {
 	return lo, hi, true
 }
 
-// oneDate 解析日期值（支持 RFC3339 / yyyy-MM-dd / yyyy-MM-dd HH:mm:ss）
+// oneDate 解析日期值（支持 RFC3339 / yyyy-MM-dd / yyyy-MM-dd HH:mm:ss / 时间戳）
 func oneDate(v any) (time.Time, bool) {
 	switch x := v.(type) {
 	case string:
@@ -539,10 +542,29 @@ func oneDate(v any) (time.Time, bool) {
 		}
 		return time.Time{}, false
 	case float64:
-		// 时间戳（秒）
-		return time.Unix(int64(x), 0), true
+		return unixFromNumber(x), true
+	case json.Number:
+		if f, err := x.Float64(); err == nil {
+			return unixFromNumber(f), true
+		}
+	case int:
+		return unixFromNumber(float64(x)), true
+	case int64:
+		return unixFromNumber(float64(x)), true
 	}
 	return time.Time{}, false
+}
+
+// unixFromNumber 时间戳转时间:前端日期选择器给的是毫秒,其他调用方可能给秒
+//
+// 1e11 秒约等于公元 5138 年,超过这个值只可能是毫秒。
+// 之前一律按秒处理,毫秒值会落到几万年以后,筛选条件永远筛不出数据。
+func unixFromNumber(n float64) time.Time {
+	if n >= 1e11 {
+		ms := int64(n)
+		return time.Unix(ms/1000, (ms%1000)*int64(time.Millisecond))
+	}
+	return time.Unix(int64(n), 0)
 }
 
 func twoDates(v any) (time.Time, time.Time, bool) {

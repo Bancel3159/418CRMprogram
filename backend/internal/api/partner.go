@@ -375,7 +375,7 @@ func (r *Router) pullPartnerOrders(ctx context.Context, partner *model.Partner) 
 		if v, ok := pr["order_time"].(string); ok {
 			if t, err := time.Parse(time.RFC3339, v); err == nil {
 				row.OrderTime = t
-			} else if t, err := time.Parse("2006-01-02 15:04:05", v); err == nil {
+			} else if t, err := time.ParseInLocation("2006-01-02 15:04:05", v, time.Local); err == nil {
 				row.OrderTime = t
 			}
 		}

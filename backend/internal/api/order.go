@@ -86,13 +86,14 @@ func (r *Router) orderList(c *gin.Context) {
 	if filter.Unbound {
 		q = q.Where("orders.lead_id IS NULL")
 	}
+	// 日期筛选按服务端本地时区取整天的边界(time.Parse 会按 UTC 解析,差 8 小时)
 	if filter.StartDate != "" {
-		if t, err := time.Parse("2006-01-02", filter.StartDate); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", filter.StartDate, time.Local); err == nil {
 			q = q.Where("orders.order_time >= ?", t)
 		}
 	}
 	if filter.EndDate != "" {
-		if t, err := time.Parse("2006-01-02", filter.EndDate); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", filter.EndDate, time.Local); err == nil {
 			q = q.Where("orders.order_time < ?", t.AddDate(0, 0, 1))
 		}
 	}
@@ -444,12 +445,12 @@ func (r *Router) orderStats(c *gin.Context) {
 		q = q.Where("game_id = ?", filter.GameID)
 	}
 	if filter.StartDate != "" {
-		if t, err := time.Parse("2006-01-02", filter.StartDate); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", filter.StartDate, time.Local); err == nil {
 			q = q.Where("order_time >= ?", t)
 		}
 	}
 	if filter.EndDate != "" {
-		if t, err := time.Parse("2006-01-02", filter.EndDate); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", filter.EndDate, time.Local); err == nil {
 			q = q.Where("order_time < ?", t.AddDate(0, 0, 1))
 		}
 	}

@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"sort"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,8 +32,23 @@ func NewAttributor(db *gorm.DB) *Attributor {
 	return &Attributor{DB: db}
 }
 
-// Attribute 对单笔订单执行归属逻辑
+// Attribute 对单笔订单执行归属逻辑(单条入口:webhook / API 单条)
 func (a *Attributor) Attribute(order *model.Order) error {
+	return a.attribute(order, nil, 0)
+}
+
+// AttributeInBatch 批量归属:首单判定会把「本批里同一玩家的更早订单」算进去
+//
+// 批量入库时本批订单还没落库,只查 DB 的话同一批里同一玩家的多笔充值
+// 每笔都数到 0 → 全部标成首单,A 组业绩被放大 N 倍。
+//
+// batchFirst:key = game_id|player_id,value = 本批里已判为首单的订单下标;
+// idx:当前订单在批内的下标。
+func (a *Attributor) AttributeInBatch(order *model.Order, batchFirst map[string]int, idx int) error {
+	return a.attribute(order, batchFirst, idx)
+}
+
+func (a *Attributor) attribute(order *model.Order, batchFirst map[string]int, idx int) error {
 	if order.GameID == 0 || order.PlayerID == "" {
 		return errors.New("订单缺少 game_id 或 player_id,无法归属")
 	}
@@ -83,6 +100,13 @@ func (a *Attributor) Attribute(order *model.Order) error {
 
 	// 判断是否首单 (针对已归属的订单,查询该玩家+游戏的已支付订单数)
 	if order.LeadID != nil && order.Status == model.OrderStatusPaid {
+		key := firstChargeKey(order.GameID, order.PlayerID)
+		if prev, ok := batchFirst[key]; ok && prev != idx {
+			// 本批里同一玩家更早的那笔已经算首单,本单不是
+			order.IsFirstCharge = false
+			return nil
+		}
+
 		var count int64
 		// 当前订单未入库,先排除自己(用 order_no 排除)
 		query := a.DB.Model(&model.Order{}).Where(
@@ -93,9 +117,32 @@ func (a *Attributor) Attribute(order *model.Order) error {
 			return err
 		}
 		order.IsFirstCharge = (count == 0)
+		if order.IsFirstCharge && batchFirst != nil {
+			batchFirst[key] = idx
+		}
 	}
 
 	return nil
+}
+
+// firstChargeKey 首单判定的玩家键(同一游戏内按玩家去重)
+func firstChargeKey(gameID uint, playerID string) string {
+	return strconv.FormatUint(uint64(gameID), 10) + "|" + playerID
+}
+
+// OrderIndexesByTime 返回按 (order_time, 原下标) 升序排列的下标序列
+//
+// 批量归属按这个顺序处理,保证同一批里同一玩家最早的那笔拿到首单,
+// 不受上传文件里行顺序的影响。
+func OrderIndexesByTime(orders []model.Order) []int {
+	seq := make([]int, len(orders))
+	for i := range seq {
+		seq[i] = i
+	}
+	sort.SliceStable(seq, func(x, y int) bool {
+		return orders[seq[x]].OrderTime.Before(orders[seq[y]].OrderTime)
+	})
+	return seq
 }
 
 // AttributeManual 人工绑定(管理员手动指定 lead_id)
@@ -124,9 +171,12 @@ func (a *Attributor) AttributeManual(orderID uint, leadID uint, userID uint) err
 }
 
 // AttributeBatch 批量归属(用于上传后的批量处理)
+//
+// 按 (order_time, 批内下标) 排序后逐条归属,同一玩家最早的那笔拿首单。
 func (a *Attributor) AttributeBatch(orders []model.Order) error {
-	for i := range orders {
-		if err := a.Attribute(&orders[i]); err != nil {
+	batchFirst := map[string]int{}
+	for _, i := range OrderIndexesByTime(orders) {
+		if err := a.AttributeInBatch(&orders[i], batchFirst, i); err != nil {
 			return err
 		}
 	}

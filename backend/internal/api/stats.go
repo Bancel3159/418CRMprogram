@@ -20,6 +20,10 @@ type TimeRange struct {
 	End   time.Time
 }
 
+// parseTimeRange 解析 start / end(日期字符串按服务端本地时区取整天边界)
+//
+// time.Parse 会把 "2026-10-29" 解析成 UTC 零点,和 DB 会话时区(Asia/Shanghai)差 8 小时,
+// 看板会少算 / 多算当天 0-8 点的数据,所以必须用 ParseInLocation。
 func parseTimeRange(c *gin.Context) TimeRange {
 	now := time.Now()
 	startStr := c.Query("start")
@@ -27,13 +31,13 @@ func parseTimeRange(c *gin.Context) TimeRange {
 
 	var start, end time.Time
 	if startStr != "" {
-		if t, err := time.Parse("2006-01-02", startStr); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", startStr, time.Local); err == nil {
 			start = t
 		}
 	}
 	if endStr != "" {
-		if t, err := time.Parse("2006-01-02", endStr); err == nil {
-			end = t.Add(24 * time.Hour)
+		if t, err := time.ParseInLocation("2006-01-02", endStr, time.Local); err == nil {
+			end = t.AddDate(0, 0, 1)
 		}
 	}
 

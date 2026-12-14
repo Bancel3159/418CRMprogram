@@ -347,6 +347,9 @@ func validateStatus(s string) error {
 }
 
 // parseTime 解析时间(支持多种常见格式)
+//
+// 不带时区的格式按服务端本地时区解析(time.Parse 会当成 UTC,导入的订单时间会差 8 小时);
+// 自带时区的格式(RFC3339 / Z07:00)不受影响。
 func parseTime(s string, primaryFormat string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	formats := []string{
@@ -366,7 +369,7 @@ func parseTime(s string, primaryFormat string) (time.Time, error) {
 		if f == "" {
 			continue
 		}
-		if t, err := time.Parse(f, s); err == nil {
+		if t, err := time.ParseInLocation(f, s, time.Local); err == nil {
 			return t, nil
 		}
 	}

@@ -102,7 +102,8 @@
               />
               <n-date-picker
                 v-else-if="fieldTypeOf(f.code) === 'date'"
-                v-model:value="f.value"
+                v-model:formatted-value="f.value"
+                value-format="yyyy-MM-dd"
                 type="date"
                 style="width: 150px"
               />
@@ -390,6 +391,17 @@ function needsValue(f: FilterRule) {
 
 function addFilter() {
   filterRules.value.push({ code: '', operator: 'contains', value: null })
+}
+
+// 日期条件的值统一用 yyyy-MM-dd 字符串（后端按本地时区解析字符串）
+// 历史视图里存的是时间戳（毫秒），加载时转一次，日期选择器才显示得出来
+function normalizeFilterValue(code: string, value: any) {
+  if (value === null || value === undefined) return null
+  if (fieldTypeOf(code) !== 'date' || typeof value !== 'number') return value
+  const d = new Date(value >= 1e11 ? value : value * 1000)
+  if (isNaN(d.getTime())) return value
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 // 换了字段 → 条件类型跟着换（文本的「包含」对数字没意义）
@@ -701,7 +713,7 @@ async function loadDefault() {
     filterRules.value = ((resp.data?.filters || []) as any[]).map((f) => ({
       code: f.code || '',
       operator: f.operator || 'contains',
-      value: f.value ?? null
+      value: normalizeFilterValue(f.code || '', f.value ?? null)
     }))
     originalFilterRules.value = JSON.parse(JSON.stringify(filterRules.value))
     sortRules.value = ((resp.data?.sorts || []) as any[]).map((s) => ({

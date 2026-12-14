@@ -6,6 +6,13 @@
         <n-button v-if="userStore.isAdmin" @click="goUploadTemplates">上传模板</n-button>
         <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
       </n-space>
+      <ViewSwitcher
+        :model-value="activeViewId"
+        :views="views"
+        :filters="filters"
+        :sorts="sorts"
+        @update:model-value="onPickView"
+      />
     </div>
 
     <!-- 筛选条 -->
@@ -55,10 +62,12 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NDataTable, NButton, NSpace, NInput, NSelect, NTag, NTooltip, useMessage, type DataTableColumns } from 'naive-ui'
-import { playerApi, gameApi, userApi, listViewApi, type PlayerSummary, type ListViewField } from '@/api/modules'
-import { formatAmount, currencyLabel, currencyListLabel, loadCurrencies } from '@/utils/currency'
+import { NDataTable, NButton, NSpace, NInput, NSelect, NTooltip, useMessage, type DataTableColumns } from 'naive-ui'
+import { playerApi, gameApi, userApi, type PlayerSummary } from '@/api/modules'
+import { loadCurrencies } from '@/utils/currency'
+import { useFieldView } from '@/composables/useFieldView'
 import { useUserStore } from '@/stores/user'
+import ViewSwitcher from '@/components/ViewSwitcher.vue'
 import PlayerDrawer from './PlayerDrawer.vue'
 import PlayerEditDrawer from './PlayerEditDrawer.vue'
 
@@ -127,27 +136,33 @@ function openEdit(row: PlayerSummary) {
 }
 
 // ===== 视图配置加载 + 列动态构建 =====
-const viewFields = ref<ListViewField[]>([])
-
-async function loadDefaultView() {
-  try {
-    const resp: any = await listViewApi.getDefault('player')
-    viewFields.value = (resp.data?.fields || []) as ListViewField[]
-  } catch (e) {
-    // 失败时给个空数组  列表为空,提示用户去配置中心设置
-    viewFields.value = []
+// P17 字段中心：视图编排与字段定义由后端 field-context 一次返回，
+// 显示名已在后端按「视图覆盖 > 字段注册表」继承完成
+// P19：视图可切换，且自带筛选 / 排序 —— 切视图后重新拉数据
+const {
+  columns: fieldColumns,
+  reload: reloadFieldView,
+  views,
+  viewId: activeViewId,
+  filters,
+  sorts,
+  setView
+} = useFieldView({
+  entity: 'player',
+  onChange: () => {
+    pagination.value.page = 1
+    loadList()
   }
+})
+
+async function onPickView(id: number) {
+  await setView(id)
 }
 
 // 列动态构建
 const dynamicColumns = computed<DataTableColumns<PlayerSummary>>(() => {
-  const cols: DataTableColumns<PlayerSummary> = viewFields.value.map((f) => ({
-    title: f.label,
-    key: f.code,
-    width: f.width || undefined,
-    align: (f.align as any) || 'left',
-    render: renderCellFor(f)
-  }))
+  // 复制一份，避免 push 污染 computed 缓存的数组
+  const cols: DataTableColumns<PlayerSummary> = [...(fieldColumns.value as any[])] as DataTableColumns<PlayerSummary>
 
   // P13 操作列(admin only)— 固定在最后
   if (userStore.isAdmin) {
@@ -176,76 +191,6 @@ const dynamicColumns = computed<DataTableColumns<PlayerSummary>>(() => {
 
   return cols
 })
-
-function renderCellFor(f: ListViewField) {
-  const code = f.code
-  const fmt = f.formatter || 'default'
-
-  // extension.<key>
-  if (code.startsWith('extension.')) {
-    const key = code.substring('extension.'.length)
-    return (row: PlayerSummary) => {
-      const val = (row as any).extension?.[key]
-      return val === undefined || val === null || val === '' ? '—' : String(val)
-    }
-  }
-
-  return (row: PlayerSummary) => {
-    const val = getRaw(row, code)
-    if (val === undefined || val === null || val === '') return '—'
-    return formatByFormatter(fmt, val, code, row)
-  }
-}
-
-function getRaw(row: any, code: string): any {
-  if (code in row) return row[code]
-  // nested path 支持（虽然 player 不太需要）
-  const parts = code.split('.')
-  let cur: any = row
-  for (const p of parts) {
-    if (cur == null) return ''
-    cur = cur[p]
-  }
-  return cur
-}
-
-function formatByFormatter(fmt: string, val: any, code: string, row: PlayerSummary): any {
-  switch (fmt) {
-    case 'datetime':
-      return new Date(val).toLocaleString('zh-CN', { hour12: false })
-    case 'date':
-      return new Date(val).toLocaleDateString('zh-CN')
-    case 'number':
-      return typeof val === 'number' ? val.toLocaleString('zh-CN') : String(val)
-    case 'money':
-      // 金额只显示数字,货币单独一列(currency_list)
-      return formatAmount(val)
-    case 'currency_list': {
-      const list = Array.isArray(val) ? (val as string[]) : []
-      return currencyListLabel(list) || '—'
-    }
-    case 'currency_tag': {
-      // 币种显示「名称(符号)」,如 人民币(¥) / 美元($);取不到注册表就退回 code
-      return currencyLabel(val as string) || (val ? String(val) : '—')
-    }
-    case 'target_tag':
-      return h(NTag, { size: 'small', type: val === 'target' ? 'success' : 'default' }, () => val === 'target' ? '目标' : '非目标')
-    case 'paid_tag':
-      return h(NTag, { size: 'small', type: val ? 'success' : 'default' }, () => val ? '已付' : '未付')
-    case 'lead_status_tag':
-      return h(NTag, { size: 'small' }, () => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[val as string] || String(val)))
-    case 'user_list': {
-      // creator_names / claimer_names —— 后端给花名数组;老数据只有 id 时退化成"N 人"
-      const list = (row as any)[code] as (string | number)[] | undefined
-      if (!list || list.length === 0) return '—'
-      const names = list.filter(v => typeof v === 'string')
-      if (names.length === list.length) return names.join('、')
-      return `${list.length} 人`
-    }
-    default:
-      return String(val)
-  }
-}
 
 // ===== 原有数据加载 =====
 async function loadGames() {
@@ -298,6 +243,8 @@ async function loadList() {
     if (filterIsPaid.value) params.is_paid = filterIsPaid.value
     if (filterCreatorId.value !== null) params.creator_id = filterCreatorId.value
     if (filterClaimerId.value !== null) params.claimed_by = filterClaimerId.value
+    // 视图 id —— 后端按视图自带的筛选 / 排序改写查询
+    if (activeViewId.value) params.view_id = activeViewId.value
 
     const r: any = await playerApi.list(params)
     players.value = r.data?.list || []
@@ -308,14 +255,22 @@ async function loadList() {
 }
 
 // 配置中心改了列配置后,回到本页要能看到新列 —— 窗口重新获得焦点时重拉一次视图
-function onWindowFocus() {
-  loadDefaultView()
+// 视图被删 / 被换（筛选排序变了）时,列表数据也要跟着重拉
+let lastViewId: number | null = null
+async function onWindowFocus() {
+  await reloadFieldView()
+  if (lastViewId !== null && lastViewId !== activeViewId.value) {
+    pagination.value.page = 1
+    loadList()
+  }
+  lastViewId = activeViewId.value
 }
 
 onMounted(async () => {
   window.addEventListener('focus', onWindowFocus)
   loadCurrencies()
-  await loadDefaultView()
+  await reloadFieldView()
+  lastViewId = activeViewId.value
   loadGames()
   loadUsers()
   loadList()
@@ -337,8 +292,9 @@ function goUploadTemplates() {
 <style scoped>
 .page-header {
   display: flex;
-  justify-content: flex-start;
+  justify-content: space-between;
   align-items: center;
+  gap: 12px;
   margin-bottom: 16px;
 }
 :deep(.num) {

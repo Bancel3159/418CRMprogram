@@ -7,6 +7,13 @@
         <n-input v-model:value="filterKeyword" placeholder="玩家 ID / 用户名" clearable style="width: 200px" @keyup.enter="loadList" @clear="loadList" />
         <n-button @click="loadList" :loading="loading">查询</n-button>
         <n-button quaternary @click="resetFilter">重置</n-button>
+        <ViewSwitcher
+          :model-value="activeViewId"
+          :views="views"
+          :filters="filters"
+          :sorts="sorts"
+          @update:model-value="onPickView"
+        />
       </n-space>
     </div>
 
@@ -24,10 +31,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, h } from 'vue'
+import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NDataTable, NButton, NSpace, NSelect, NInput, NTag, type DataTableColumns, type PaginationProps } from 'naive-ui'
+import { NDataTable, NButton, NSpace, NSelect, NInput, type DataTableColumns, type PaginationProps } from 'naive-ui'
 import { leadApi, gameApi, type Lead } from '@/api/modules'
+import { useFieldView } from '@/composables/useFieldView'
+import ViewSwitcher from '@/components/ViewSwitcher.vue'
 
 const router = useRouter()
 
@@ -61,42 +70,43 @@ const pagination = ref<PaginationProps>({
   }
 })
 
-const statusType = (s: string) => {
-  if (s === 'pending') return 'info'
-  if (s === 'claimed') return 'success'
-  return 'default'
-}
-const statusLabel = (s: string) => ({ pending: '等待对接', claimed: '已对接', archived: '已流失' }[s] || s)
+// ===== 视图配置 + 动态列 =====
+// P17 字段中心：注册列表的列在「配置中心 → 视图编排」里配置
+// 状态/是否目标等标签渲染由字段注册表的 formatter 决定（见 utils/formatters.ts）
+// P19：可切换视图；视图自带筛选 / 排序（对接池有独立 tab，这里排除）
+const {
+  columns: fieldColumns,
+  reload: reloadFieldView,
+  views,
+  viewId: activeViewId,
+  filters,
+  sorts,
+  setView
+} = useFieldView({
+  entity: 'lead',
+  exclude: ['对接池'],
+  onChange: () => {
+    pagination.value!.page = 1
+    loadList()
+  }
+})
 
-const columns: DataTableColumns<Lead> = [
-  { title: 'ID', key: 'id', width: 60 },
-  { title: '游戏', key: 'game.code', width: 80, render: (row) => row.game?.code || '-' },
-  { title: '玩家 ID', key: 'player_id', width: 140 },
-  { title: '玩家名', key: 'player_game_name', width: 120 },
-  { title: '渠道', key: 'channel', width: 100 },
-  { title: '国家', key: 'player_country', width: 80 },
-  { title: '区服', key: 'region', width: 80 },
-  {
-    title: '是否目标',
-    key: 'is_target',
-    width: 90,
-    render: (row) => h(NTag, { type: row.is_target === 'target' ? 'success' : 'default', size: 'small' }, () => row.is_target === 'target' ? '目标' : '非目标')
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 90,
-    render: (row) => h(NTag, { type: statusType(row.status), size: 'small' }, () => statusLabel(row.status))
-  },
-  { title: '提交时间', key: 'created_at', width: 170 },
-  {
+async function onPickView(id: number) {
+  await setView(id)
+}
+
+const columns = computed<DataTableColumns<Lead>>(() => {
+  // 复制一份，避免 push 污染 computed 缓存的数组
+  const cols: DataTableColumns<Lead> = [...(fieldColumns.value as any[])] as DataTableColumns<Lead>
+  cols.push({
     title: '操作',
     key: 'actions',
     width: 80,
     fixed: 'right',
-    render: (row) => h(NButton, { size: 'small', text: true, type: 'primary', onClick: () => router.push(`/leads/${row.id}`) }, () => '详情')
-  }
-]
+    render: (row: Lead) => h(NButton, { size: 'small', text: true, type: 'primary', onClick: () => router.push(`/leads/${row.id}`) }, () => '详情')
+  })
+  return cols
+})
 
 async function loadGames() {
   try {
@@ -118,6 +128,8 @@ async function loadList() {
     if (filterKeyword.value.trim()) {
       params.keyword = filterKeyword.value.trim()
     }
+    // 视图 id —— 后端按视图自带的筛选 / 排序改写查询
+    if (activeViewId.value) params.view_id = activeViewId.value
     const resp: any = await leadApi.list(params)
     leads.value = resp.data.list || []
     pagination.value.itemCount = resp.data.total || 0
@@ -147,7 +159,8 @@ function resetFilter() {
   loadList()
 }
 
-onMounted(() => {
+onMounted(async () => {
+  await reloadFieldView()
   loadGames()
   loadList()
 })

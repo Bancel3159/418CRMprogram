@@ -3,23 +3,23 @@
     <!-- 头部：当前编辑的视图 + 保存 -->
     <div class="editor-header">
       <n-space align="center">
-        <span class="hint">当前编辑</span>
+        <span class="hint">当前编排</span>
         <n-tag :type="view?.is_system ? 'success' : 'info'" size="large">
           {{ view?.name || '加载中...' }}
         </n-tag>
         <n-text v-if="view?.is_system" depth="3" style="font-size: 12px">
-          (系统默认视图，名称不可改)
+          (系统视图，可改字段；重命名请在左侧视图列表操作)
         </n-text>
       </n-space>
       <n-space>
         <n-tag v-if="dirty" type="warning" size="small">有未保存改动</n-tag>
         <n-tooltip>
           <template #trigger>
-            <n-button @click="alignAllDefaults" :disabled="!view || submitting">
-              对齐默认显示名
+            <n-button @click="clearAllOverrides" :disabled="!view || submitting || overrideCount === 0">
+              清除全部覆盖
             </n-button>
           </template>
-          把所有列的显示名刷成后端代码里字段池的默认名（会覆盖手工改过的名字）
+          把所有列的自定义显示名/格式化恢复成「字段库」里的定义（改一处，全端生效）
         </n-tooltip>
         <n-button @click="reset" :disabled="!dirty || submitting">放弃改动</n-button>
         <n-button type="primary" @click="save" :disabled="!dirty || submitting" :loading="submitting">
@@ -47,7 +47,8 @@
 
       <!-- 右侧：可用字段池（按来源分组） -->
       <n-gi span="1 m:1">
-        <n-card size="small" :bordered="false" title="可用字段池（双击或点击 + 加入）">          <n-input v-model:value="filterKeyword" placeholder="搜索 code / label..." clearable style="margin-bottom: 12px" />
+        <n-card size="small" :bordered="false" title="可用字段池（双击或点击 + 加入）">
+          <n-input v-model:value="filterKeyword" placeholder="搜索 code / label..." clearable style="margin-bottom: 12px" />
           <div v-for="group in groupedAvailable" :key="group.group_key" class="group-block">
             <div class="group-title">{{ group.name }} ({{ group.items.length }})</div>
             <n-space size="small" wrap>
@@ -69,11 +70,86 @@
       </n-gi>
     </n-grid>
 
+    <!-- 筛选条件 / 排序（P19 多维表格：视图不只是排列，还能筛行、排序） -->
+    <n-grid :cols="2" :x-gap="16" responsive="screen">
+      <n-gi span="1 m:1">
+        <n-card size="small" :bordered="false" title="筛选条件（只看哪些行）">
+          <div v-for="(f, i) in filterRules" :key="i" class="rule-row">
+            <n-select
+              v-model:value="f.code"
+              :options="filterFieldOptions"
+              placeholder="选字段"
+              style="width: 170px"
+              @update:value="onFilterFieldChange(i)"
+            />
+            <n-select
+              v-model:value="f.operator"
+              :options="operatorOptionsOf(f)"
+              style="width: 120px"
+            />
+            <template v-if="needsValue(f)">
+              <n-input
+                v-if="fieldTypeOf(f.code) === 'text'"
+                v-model:value="f.value"
+                placeholder="值"
+                style="width: 150px"
+              />
+              <n-input-number
+                v-else-if="fieldTypeOf(f.code) === 'number'"
+                v-model:value="f.value"
+                placeholder="值"
+                style="width: 130px"
+              />
+              <n-date-picker
+                v-else-if="fieldTypeOf(f.code) === 'date'"
+                v-model:value="f.value"
+                type="date"
+                style="width: 150px"
+              />
+            </template>
+            <n-button size="tiny" text type="error" @click="removeFilter(i)">移除</n-button>
+          </div>
+          <n-empty v-if="filterRules.length === 0" description="没有筛选条件（显示全部行）" />
+          <n-button size="small" dashed block style="margin-top: 8px" @click="addFilter">
+            添加条件
+          </n-button>
+          <n-text depth="3" style="font-size: 12px; display: block; margin-top: 8px">
+            视图条件会与页面上的手动筛选同时生效（取交集）
+          </n-text>
+        </n-card>
+      </n-gi>
+
+      <n-gi span="1 m:1">
+        <n-card size="small" :bordered="false" title="排序（按什么排）">
+          <div v-for="(s, i) in sortRules" :key="i" class="rule-row">
+            <n-select
+              v-model:value="s.code"
+              :options="filterFieldOptions"
+              placeholder="选字段"
+              style="width: 170px"
+            />
+            <n-select v-model:value="s.order" :options="sortOrderOptions" style="width: 110px" />
+            <n-button size="tiny" text type="error" @click="removeSort(i)">移除</n-button>
+          </div>
+          <n-empty v-if="sortRules.length === 0" description="没有排序（按默认顺序）" />
+          <n-button size="small" dashed block style="margin-top: 8px" @click="addSort">
+            添加排序
+          </n-button>
+          <n-text depth="3" style="font-size: 12px; display: block; margin-top: 8px">
+            多条排序按从上到下的优先级生效，第一条是主排序
+          </n-text>
+        </n-card>
+      </n-gi>
+    </n-grid>
+
     <!-- 编辑字段的 Popover -->
     <n-modal v-model:show="showEditModal" preset="card" title="编辑字段" style="width: 480px">
-      <n-form v-if="editingField" :model="editingField" label-placement="left" label-width="80">
-        <n-form-item label="显示名">
-          <n-input v-model:value="editingField.label" />
+      <n-form v-if="editingField" :model="editingField" label-placement="left" label-width="90">
+        <n-form-item label="字段库名">
+          <n-text depth="3" style="font-size: 12px">{{ editingField.inheritedLabel }}</n-text>
+        </n-form-item>
+        <n-form-item label="自定义名">
+          <n-input v-model:value="editingField.overrideLabel" placeholder="留空 = 继承字段库的名字" clearable />
         </n-form-item>
         <n-grid :cols="2" :x-gap="16">
           <n-gi>
@@ -88,19 +164,14 @@
           </n-gi>
         </n-grid>
         <n-form-item label="格式化">
-          <n-select v-model:value="editingField.formatter" :options="formatterOptionsFor(editingField.source)" />
+          <n-select v-model:value="editingField.overrideFormatter" :options="formatterOptionsFor(editingField.source)" />
         </n-form-item>
         <n-text depth="3" style="font-size: 12px">
           数据源：{{ sourceLabel(editingField.source) }} · code: {{ editingField.code }}
         </n-text>
-        <div v-if="defaultLabelOf(editingField.code)" style="margin-top: 8px">
-          <n-text depth="3" style="font-size: 12px">
-            代码默认显示名：{{ defaultLabelOf(editingField.code) }}
-          </n-text>
-          <n-button size="tiny" style="margin-left: 8px" @click="restoreDefaultLabel">
-            恢复默认名
-          </n-button>
-        </div>
+        <n-text depth="3" style="font-size: 12px; display: block; margin-top: 4px">
+          显示名与格式化留空时继承「字段库」的定义；想全局改名请到「配置中心 → 字段库」
+        </n-text>
       </n-form>
       <template #footer>
         <n-space justify="end">
@@ -114,11 +185,49 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, h } from 'vue'
-import { NButton, NSpace, NTag, NCard, NGrid, NGi, NInput, NSelect, NInputNumber, NDataTable, NForm, NFormItem, NModal, NEmpty, NText, NTooltip, useMessage, type DataTableColumns } from 'naive-ui'
-import { listViewApi, type ListView, type ListViewField, type ListViewAvailableField, type ListViewEntityType } from '@/api/modules'
+import { NButton, NSpace, NTag, NCard, NGrid, NGi, NInput, NSelect, NInputNumber, NDataTable, NForm, NFormItem, NModal, NEmpty, NText, NTooltip, NDatePicker, useMessage, type DataTableColumns } from 'naive-ui'
+import {
+  listViewApi,
+  type ListView,
+  type ListViewAvailableField,
+  type ListViewEntityType,
+  type ListViewFilterableField
+} from '@/api/modules'
+
+// 编辑器内部用的筛选规则
+interface FilterRule {
+  code: string
+  operator: string
+  value: any
+}
+
+// 编辑器内部用的字段结构
+//
+// 显示名分两态：
+//   inheritedLabel —— 字段库（field_definitions）里的默认名
+//   overrideLabel  —— 本视图的覆盖名，留空表示继承
+// 保存时只提交覆盖值，后端 cleanViewFields 会把空值剔掉。
+interface EditorField {
+  code: string
+  label: string
+  inheritedLabel: string
+  overrideLabel: string
+  source: string
+  formatter: string
+  inheritedFormatter: string
+  overrideFormatter: string
+  width: number
+  align: string
+  has_override: boolean
+  __key: string
+}
 
 const props = defineProps<{
   entityType: ListViewEntityType
+  /** 同一 entity 下的具体视图名（不传取默认视图） */
+  viewName?: string
+  /** 直接按视图 ID 取（视图编排页用；传了优先） */
+  viewId?: number
 }>()
 
 const emit = defineEmits<{
@@ -127,35 +236,58 @@ const emit = defineEmits<{
 
 const message = useMessage()
 const view = ref<ListView | null>(null)
-const originalFields = ref<ListViewField[]>([])
-const configuredFields = ref<ListViewField[]>([])
+const originalFields = ref<EditorField[]>([])
+const configuredFields = ref<EditorField[]>([])
 const availableFields = ref<ListViewAvailableField[]>([])
+const filterableFields = ref<ListViewFilterableField[]>([])
+const filterRules = ref<FilterRule[]>([])
+const sortRules = ref<{ code: string; order: 'asc' | 'desc' }[]>([])
 const filterKeyword = ref('')
 const submitting = ref(false)
 const showEditModal = ref(false)
-const editingField = ref<ListViewField | null>(null)
+const editingField = ref<EditorField | null>(null)
 
-const dirty = computed(() => normalizeFields(configuredFields.value) !== normalizeFields(originalFields.value))
+const dirty = computed(
+  () =>
+    normalizeFields(configuredFields.value) !== normalizeFields(originalFields.value) ||
+    normalizeRules(filterRules.value) !== normalizeRules(originalFilterRules.value) ||
+    JSON.stringify(sortRules.value) !== JSON.stringify(originalSortRules.value)
+)
+
+// 原始值（用于判断是否改动）
+const originalFilterRules = ref<FilterRule[]>([])
+const originalSortRules = ref<{ code: string; order: 'asc' | 'desc' }[]>([])
+
+// normalizeRules 归一化筛选规则用于比较
+function normalizeRules(list: FilterRule[]) {
+  return JSON.stringify(
+    list.map((f) => ({ code: f.code, operator: f.operator, value: f.value ?? null }))
+  )
+}
+
+// 覆盖数量（顶部按钮的启用依据）
+const overrideCount = computed(
+  () => configuredFields.value.filter((f) => f.overrideLabel !== '' || f.overrideFormatter !== '').length
+)
 
 // normalizeFields 归一化字段数组用于比较
 //
 // ⚠️ 不能直接 JSON.stringify 比对:后端存的是 jsonb,取回来 key 顺序会被
 //    PG 重排(jsonb 按 key 长度+字典序),和前端构造的顺序不一致,
 //    导致「保存成功后仍然显示有未保存改动」。
-function normalizeFields(list: ListViewField[]) {
+function normalizeFields(list: EditorField[]) {
   return JSON.stringify(
     list.map((f) => ({
       code: f.code,
-      label: f.label,
-      source: f.source,
+      overrideLabel: f.overrideLabel,
+      overrideFormatter: f.overrideFormatter,
       width: f.width ?? null,
-      align: f.align || 'left',
-      formatter: f.formatter || 'default'
+      align: f.align || 'left'
     }))
   )
 }
 
-// 字段池里的默认显示名(code → 后端代码里定义的默认名)
+// 字段池里的默认显示名(code → 字段库里的名字)
 const defaultLabelMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {}
   for (const f of availableFields.value) {
@@ -168,33 +300,23 @@ function defaultLabelOf(code: string) {
   return defaultLabelMap.value[code] || ''
 }
 
-// 恢复单个字段的默认显示名
-function restoreDefaultLabel() {
-  if (!editingField.value) return
-  const def = defaultLabelOf(editingField.value.code)
-  if (!def) {
-    message.warning('该字段不在字段池里(可能扩展字段被删了),没有默认名')
-    return
-  }
-  editingField.value.label = def
-}
-
-// 全部对齐代码默认显示名
-// 代码里改了字段池的默认名后,已保存视图里的旧显示名不会自动跟着变,
-// 用这个动作把显示名批量刷成代码默认值(会覆盖手工改过的名字,需二次确认)
-function alignAllDefaults() {
+// 清除全部覆盖 —— 全部恢复继承字段库
+function clearAllOverrides() {
   let changed = 0
   for (const f of configuredFields.value) {
-    const def = defaultLabelOf(f.code)
-    if (def && f.label !== def) {
-      f.label = def
+    if (f.overrideLabel !== '') {
+      f.overrideLabel = ''
+      changed++
+    }
+    if (f.overrideFormatter !== '') {
+      f.overrideFormatter = ''
       changed++
     }
   }
   if (changed === 0) {
-    message.info('所有显示名已经和代码默认名一致')
+    message.info('当前没有自定义覆盖')
   } else {
-    message.success(`已把 ${changed} 个字段的显示名对齐到代码默认值,记得点保存`)
+    message.success(`已清除 ${changed} 处覆盖,记得点保存`)
   }
 }
 
@@ -203,6 +325,95 @@ const alignOptions = [
   { label: '居中', value: 'center' },
   { label: '右对齐', value: 'right' }
 ]
+
+// ============ 筛选条件 / 排序（P19）============
+
+// 可选字段（后端按 entity 给出「能筛能排」的字段集合）
+const filterFieldOptions = computed(() =>
+  filterableFields.value.map((f) => ({
+    label: f.label || f.code,
+    value: f.code
+  }))
+)
+
+// 各类型字段可用的条件
+const OPERATOR_OPTIONS: Record<string, { label: string; value: string }[]> = {
+  text: [
+    { label: '包含', value: 'contains' },
+    { label: '不包含', value: 'not_contains' },
+    { label: '开头是', value: 'starts_with' },
+    { label: '等于', value: 'eq' },
+    { label: '不等于', value: 'ne' },
+    { label: '为空', value: 'empty' },
+    { label: '不为空', value: 'not_empty' }
+  ],
+  number: [
+    { label: '等于', value: 'eq' },
+    { label: '不等于', value: 'ne' },
+    { label: '大于', value: 'gt' },
+    { label: '大于等于', value: 'gte' },
+    { label: '小于', value: 'lt' },
+    { label: '小于等于', value: 'lte' },
+    { label: '为空', value: 'empty' },
+    { label: '不为空', value: 'not_empty' }
+  ],
+  date: [
+    { label: '当天', value: 'on' },
+    { label: '早于', value: 'before' },
+    { label: '晚于', value: 'after' },
+    { label: '为空', value: 'empty' },
+    { label: '不为空', value: 'not_empty' }
+  ],
+  bool: [
+    { label: '是', value: 'is_true' },
+    { label: '否', value: 'is_false' }
+  ]
+}
+
+const sortOrderOptions = [
+  { label: '升序', value: 'asc' },
+  { label: '降序', value: 'desc' }
+]
+
+function fieldTypeOf(code: string): string {
+  return filterableFields.value.find((f) => f.code === code)?.type || 'text'
+}
+
+function operatorOptionsOf(f: FilterRule) {
+  return OPERATOR_OPTIONS[fieldTypeOf(f.code)] || OPERATOR_OPTIONS.text
+}
+
+// 无需填值的条件（为空 / 不为空 / 是 / 否）
+function needsValue(f: FilterRule) {
+  return !['empty', 'not_empty', 'is_true', 'is_false'].includes(f.operator)
+}
+
+function addFilter() {
+  filterRules.value.push({ code: '', operator: 'contains', value: null })
+}
+
+// 换了字段 → 条件类型跟着换（文本的「包含」对数字没意义）
+function onFilterFieldChange(i: number) {
+  const f = filterRules.value[i]
+  if (!f) return
+  const opts = OPERATOR_OPTIONS[fieldTypeOf(f.code)] || OPERATOR_OPTIONS.text
+  if (!opts.some((o) => o.value === f.operator)) {
+    f.operator = opts[0].value
+  }
+  f.value = null
+}
+
+function removeFilter(i: number) {
+  filterRules.value.splice(i, 1)
+}
+
+function addSort() {
+  sortRules.value.push({ code: '', order: 'desc' })
+}
+
+function removeSort(i: number) {
+  sortRules.value.splice(i, 1)
+}
 
 // 不同 source 对应的 formatter 选项
 const formatterMap: Record<string, { label: string; value: string }[]> = {
@@ -270,12 +481,17 @@ const formatterMap: Record<string, { label: string; value: string }[]> = {
 }
 
 function formatterOptionsFor(source: string) {
-  return formatterMap[source] || formatterMap.default
+  const opts = formatterMap[source] || formatterMap.default
+  // 顶部加一个「继承字段库」
+  return [{ label: '继承字段库', value: '' }, ...opts]
 }
 
 function sourceLabel(source: string) {
   const map: Record<string, string> = {
     lead_basic: '前端提交',
+    player_info: '玩家信息',
+    extra: '补充信息',
+    lead_flow: '流转状态',
     lead_aggregation: '聚合',
     lead_time: '注册提交时间',
     follow_record: '后端跟进',
@@ -304,7 +520,7 @@ const ChevronDown = () =>
   }, [h('path', { d: 'M6 9l6 6 6-6' })])
 
 // 已配置列表的列
-const configuredColumns = computed<DataTableColumns<ListViewField>>(() => [
+const configuredColumns = computed<DataTableColumns<EditorField>>(() => [
   {
     title: '顺序',
     key: '__sort',
@@ -336,13 +552,23 @@ const configuredColumns = computed<DataTableColumns<ListViewField>>(() => [
       )
     ])
   },
-  { title: '显示名', key: 'label', width: 98, ellipsis: { tooltip: true } },
   {
-    title: '代码默认名',
+    title: '显示名',
+    key: 'label',
+    width: 130,
+    ellipsis: { tooltip: true },
+    render: (r) =>
+      h(NSpace, { size: 4, align: 'center' }, () => [
+        h('span', null, r.label),
+        r.overrideLabel !== '' ? h(NTag, { size: 'tiny', type: 'warning' }, () => '已覆盖') : null
+      ])
+  },
+  {
+    title: '字段库名',
     key: '__default',
     width: 96,
     ellipsis: { tooltip: true },
-    render: (r) => defaultLabelOf(r.code) || '—'
+    render: (r) => r.inheritedLabel || '—'
   },
   { title: 'code', key: 'code', width: 148, ellipsis: { tooltip: true } },
   { title: '数据源', key: 'source', width: 84, render: (r) => h(NTag, { size: 'small', type: 'info' }, () => sourceLabel(r.source)) },
@@ -384,10 +610,16 @@ function addField(item: ListViewAvailableField) {
   configuredFields.value.push({
     code: item.code,
     label: item.label,
+    inheritedLabel: item.label,
+    overrideLabel: '',
     source: item.source,
+    formatter: item.formatter || 'default',
+    inheritedFormatter: item.formatter || 'default',
+    overrideFormatter: '',
     width: defaultWidthFor(item.code),
     align: defaultAlignFor(item.code),
-    formatter: item.formatter
+    has_override: false,
+    __key: `k${Date.now()}_${configuredFields.value.length}`
   })
 }
 
@@ -418,8 +650,8 @@ function remove(idx: number) {
   configuredFields.value.splice(idx, 1)
 }
 
-function openEdit(field: ListViewField, idx: number) {
-  editingField.value = { ...field, __key: `${idx}` } as any
+function openEdit(field: EditorField, idx: number) {
+  editingField.value = { ...field, __key: `${idx}` }
   showEditModal.value = true
 }
 
@@ -427,7 +659,11 @@ function confirmEdit() {
   if (!editingField.value) return
   const idx = configuredFields.value.findIndex((f) => f.code === editingField.value!.code)
   if (idx >= 0) {
-    configuredFields.value[idx] = { ...editingField.value }
+    const merged = { ...editingField.value }
+    merged.label = merged.overrideLabel || merged.inheritedLabel
+    merged.formatter = merged.overrideFormatter || merged.inheritedFormatter
+    merged.has_override = merged.overrideLabel !== ''
+    configuredFields.value[idx] = merged
   }
   showEditModal.value = false
   editingField.value = null
@@ -435,11 +671,44 @@ function confirmEdit() {
 
 async function loadDefault() {
   try {
-    const resp: any = await listViewApi.getDefault(props.entityType)
+    // 传了 viewId 就按 ID 取（视图编排页选中的是具体视图，不一定是默认视图）
+    const resp: any = props.viewId
+      ? await listViewApi.get(props.viewId)
+      : await listViewApi.getDefault(props.entityType, props.viewName)
     view.value = resp.data
-    const fields = (resp.data?.fields || []) as ListViewField[]
-    configuredFields.value = fields.map((f) => ({ ...f }))
-    originalFields.value = JSON.parse(JSON.stringify(fields))
+    const fields = (resp.data?.fields || []) as any[]
+    configuredFields.value = fields.map((f: any) => {
+      const avail = availableFields.value.find((a) => a.code === f.code)
+      const inheritedLabel = avail?.label || f.label
+      const inheritedFormatter = avail?.formatter || f.formatter || 'default'
+      return {
+        code: f.code,
+        label: f.label,
+        inheritedLabel,
+        overrideLabel: f.has_override ? f.label : '',
+        source: f.source,
+        formatter: f.formatter || 'default',
+        inheritedFormatter,
+        overrideFormatter: f.formatter && f.formatter !== inheritedFormatter ? f.formatter : '',
+        width: f.width || 100,
+        align: f.align || 'left',
+        has_override: !!f.has_override,
+        __key: `k${f.code}`
+      }
+    })
+    originalFields.value = JSON.parse(JSON.stringify(configuredFields.value))
+    // 筛选 / 排序规则（P19）
+    filterRules.value = ((resp.data?.filters || []) as any[]).map((f) => ({
+      code: f.code || '',
+      operator: f.operator || 'contains',
+      value: f.value ?? null
+    }))
+    originalFilterRules.value = JSON.parse(JSON.stringify(filterRules.value))
+    sortRules.value = ((resp.data?.sorts || []) as any[]).map((s) => ({
+      code: s.code || '',
+      order: s.order === 'asc' ? 'asc' : 'desc'
+    }))
+    originalSortRules.value = JSON.parse(JSON.stringify(sortRules.value))
   } catch (e: any) {
     message.error('加载默认视图失败：' + (e?.message || ''))
   }
@@ -452,6 +721,13 @@ async function loadAvailable() {
   } catch (e: any) {
     message.error('加载字段池失败：' + (e?.message || ''))
   }
+  // 可筛选 / 可排序的字段（与字段池不是一回事：多值名单没法用 SQL 表达）
+  try {
+    const resp: any = await listViewApi.filterableFields(props.entityType)
+    filterableFields.value = resp.data || []
+  } catch (e: any) {
+    filterableFields.value = []
+  }
 }
 
 async function save() {
@@ -462,19 +738,31 @@ async function save() {
   }
   submitting.value = true
   try {
-    const payload: { fields?: ListViewField[] } = {
-      fields: configuredFields.value.map((f) => ({
-        code: f.code,
-        label: f.label,
-        source: f.source,
-        width: f.width,
-        align: (f.align || 'left') as ListViewField['align'],
-        formatter: f.formatter || 'default'
-      }))
+    const payload = {
+      fields: configuredFields.value.map((f) => {
+        const item: Record<string, any> = {
+          code: f.code,
+          width: f.width,
+          align: f.align
+        }
+        // 只有真正覆盖时才提交 —— 空值后端会剔掉，等于继承字段库
+        if (f.overrideLabel !== '') item.label = f.overrideLabel
+        if (f.overrideFormatter !== '') item.formatter = f.overrideFormatter
+        return item
+      }),
+      // 筛选 / 排序（P19）
+      filters: filterRules.value
+        .filter((f) => f.code && f.operator)
+        .map((f) => ({ code: f.code, operator: f.operator, value: f.value })),
+      sorts: sortRules.value
+        .filter((s) => s.code)
+        .map((s) => ({ code: s.code, order: s.order }))
     }
     const resp: any = await listViewApi.update(view.value.id, payload)
     view.value = resp.data
-    originalFields.value = JSON.parse(JSON.stringify(resp.data.fields || []))
+    originalFields.value = JSON.parse(JSON.stringify(configuredFields.value))
+    originalFilterRules.value = JSON.parse(JSON.stringify(filterRules.value))
+    originalSortRules.value = JSON.parse(JSON.stringify(sortRules.value))
     message.success('已保存')
     emit('saved', view.value as ListView)
   } catch (e: any) {
@@ -486,11 +774,14 @@ async function save() {
 
 function reset() {
   configuredFields.value = JSON.parse(JSON.stringify(originalFields.value))
+  filterRules.value = JSON.parse(JSON.stringify(originalFilterRules.value))
+  sortRules.value = JSON.parse(JSON.stringify(originalSortRules.value))
 }
 
-onMounted(() => {
-  loadDefault()
-  loadAvailable()
+onMounted(async () => {
+  // 先拉字段池（默认显示名要用它），再拉视图
+  await loadAvailable()
+  await loadDefault()
 })
 </script>
 
@@ -515,6 +806,13 @@ onMounted(() => {
 }
 .group-block {
   margin-bottom: 16px;
+}
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 .group-title {
   font-size: 12px;

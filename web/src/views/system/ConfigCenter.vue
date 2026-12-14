@@ -1,10 +1,5 @@
-<template>
+﻿<template>
   <div>
-    <div class="page-header">
-      <n-text depth="3" style="font-size: 12px">
-      </n-text>
-    </div>
-
     <n-card size="small" :bordered="false" style="margin-bottom: 12px">
       <n-tabs
         v-model:value="activeTab"
@@ -12,20 +7,14 @@
         animated
         @update:value="onTabChange"
       >
+        <n-tab-pane name="fields" tab="字段库">
+          <FieldLibrary />
+        </n-tab-pane>
+        <n-tab-pane name="views" tab="视图编排">
+          <ViewConfig />
+        </n-tab-pane>
         <n-tab-pane name="dict" tab="字典管理">
           <DictsPanel />
-        </n-tab-pane>
-        <n-tab-pane name="extension" tab="注册自定义字段">
-          <ExtensionFieldsPanel />
-        </n-tab-pane>
-        <n-tab-pane name="player-view" tab="玩家列表字段配置">
-          <PlayerViewConfig />
-        </n-tab-pane>
-        <n-tab-pane name="follow-player-view" tab="维护端玩家列表字段配置">
-          <FollowPlayerViewConfig />
-        </n-tab-pane>
-        <n-tab-pane name="order-view" tab="订单列表字段配置">
-          <OrderViewConfig />
         </n-tab-pane>
         <n-tab-pane name="currency" tab="货币管理">
           <CurrenciesPanel />
@@ -38,42 +27,46 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NCard, NTabs, NTabPane, NText } from 'naive-ui'
+import { NCard, NTabs, NTabPane } from 'naive-ui'
+import FieldLibrary from './FieldLibrary.vue'
+import ViewConfig from './ViewConfig.vue'
 import DictsPanel from './Dicts.vue'
-import ExtensionFieldsPanel from './ExtensionFields.vue'
-import PlayerViewConfig from './PlayerViewConfig.vue'
-import FollowPlayerViewConfig from './FollowPlayerViewConfig.vue'
-import OrderViewConfig from './OrderViewConfig.vue'
 import CurrenciesPanel from './Currencies.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const validTabs = ['dict', 'extension', 'player-view', 'follow-player-view', 'order-view', 'currency'] as const
+const validTabs = ['fields', 'views', 'dict', 'currency'] as const
 type TabName = (typeof validTabs)[number]
+
+// P17 字段中心：配置中心从 6 个平铺 tab 重组为 4 个 ——
+//   字段库（字段定义，改一处全端生效）
+//   视图编排（哪些字段、放哪、什么顺序）
+//   字典管理 / 货币管理（数据字典）
+//
+// 旧链接兼容：把原来的 tab 名映射到新的
+const legacyTabMap: Record<string, TabName> = {
+  'extension': 'fields',
+  'player-view': 'views',
+  'follow-player-view': 'views',
+  'order-view': 'views'
+}
 
 function pickInitial(): TabName {
   const q = route.query.tab as string | undefined
-  if (q && (validTabs as readonly string[]).includes(q)) return q as TabName
-  return 'dict'
+  if (!q) return 'fields'
+  if ((validTabs as readonly string[]).includes(q)) return q as TabName
+  if (legacyTabMap[q]) return legacyTabMap[q]
+  return 'fields'
 }
 
 const activeTab = ref<TabName>(pickInitial())
 
 function onTabChange(val: TabName) {
-  router.replace({ query: { ...route.query, tab: val === 'dict' ? undefined : val } })
+  router.replace({ query: { ...route.query, tab: val } })
 }
 
 onMounted(() => {
   activeTab.value = pickInitial()
 })
 </script>
-
-<style scoped>
-.page-header {
-  display: flex;
-  justify-content: flex-end;
-  align-items: baseline;
-  margin-bottom: 16px;
-}
-</style>

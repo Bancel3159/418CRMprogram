@@ -12,8 +12,8 @@
       @expand="collapsed = false"
     >
       <div class="logo" :class="{ 'logo--collapsed': collapsed }">
-        <div class="logo-mark">418</div>
-        <span v-if="!collapsed" class="logo-text">CRM</span>
+        <div class="logo-mark">海外</div>
+        <span v-if="!collapsed" class="logo-text">418 CRM</span>
       </div>
       <n-menu
         :value="activeKey"

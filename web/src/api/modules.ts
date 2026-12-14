@@ -462,7 +462,82 @@ export const playerApi = {
 
 // ============ 列表视图(玩家 / 订单 字段可配置)============
 
-export type ListViewEntityType = 'player' | 'follow_player' | 'order'
+export type ListViewEntityType = 'player' | 'follow_player' | 'order' | 'lead' | 'follow_record'
+
+// 视图用途：列表 / 录入表单 / 详情
+export type ListViewKind = 'table' | 'form' | 'detail'
+
+// 视图所属端：web 后台 / desktop-lead 录入 / desktop-follow 维护
+export type ListViewClient = 'web' | 'lead' | 'follow'
+
+// ============ P17 字段中心 ============
+
+// 字段注册表里的一条字段定义
+export interface FieldDefinition {
+  id: number
+  code: string
+  entity: string
+  label: string
+  canonical_key: string
+  /** 值形态：single 单值 / multi 多值数组 / id 用户ID */
+  value_shape: 'single' | 'multi' | 'id'
+  data_type: string
+  formatter: string
+  group_key: string
+  group_name: string
+  storage: 'column' | 'jsonb' | 'derived'
+  source_key: string
+  ref_source: string
+  dict_category: string
+  options: Array<{ label: string; value: string }>
+  required: boolean
+  rules: Record<string, any>
+  placeholder: string
+  in_forms: boolean
+  builtin: boolean
+  enabled: boolean
+  sort: number
+  remark: string
+  /** 白话说明：这个字段到底是什么（出厂按语义组填充，客户可改） */
+  description: string
+}
+
+// 后端解析后的字段（显示名已按「视图覆盖 > 字段注册表」继承完成）
+export interface ResolvedField {
+  code: string
+  label: string
+  source: string
+  source_key: string
+  formatter: string
+  width: number
+  align: 'left' | 'center' | 'right'
+  group_key: string
+  group_name: string
+  storage: string
+  entity: string
+  has_override: boolean
+}
+
+// 字段注册表 CRUD（admin）
+export const fieldApi = {
+  list: (params?: { entity?: string; enabled?: boolean; in_forms?: boolean; storage?: string }) =>
+    http.get<any, any>('/field-definitions', { params }),
+  get: (id: number) => http.get<any, any>(`/field-definitions/${id}`),
+  // 反查：该字段被哪些视图引用 / 同 canonical_key 的其它字段
+  usage: (id: number) => http.get<any, any>(`/field-definitions/${id}/usage`),
+  create: (data: Partial<FieldDefinition>) => http.post<any, any>('/field-definitions', data),
+  update: (id: number, data: Partial<FieldDefinition> & { sync_canonical?: boolean }) =>
+    http.put<any, any>(`/field-definitions/${id}`, data),
+  remove: (id: number) => http.delete<any, any>(`/field-definitions/${id}`),
+  // 恢复出厂显示名（只回填 label，不动启用状态 / 排序）
+  restoreDefaultLabels: () => http.post<any, any>('/field-labels/restore-defaults')
+}
+
+// 列表页一次拉完「视图 + 字段」（省一次往返）
+export const fieldContextApi = {
+  get: (params: { entity: string; view_kind?: ListViewKind; client?: ListViewClient; name?: string }) =>
+    http.get<any, any>('/field-context', { params })
+}
 
 export interface ListViewField {
   code: string
@@ -479,9 +554,14 @@ export interface ListView {
   id: number
   entity_type: ListViewEntityType
   name: string
+  view_kind: ListViewKind
+  client: ListViewClient
   is_default: boolean
   is_system: boolean
   fields: ListViewField[]
+  /** P19：视图自带的筛选 / 排序规则 */
+  filters?: ListViewFilter[]
+  sorts?: ListViewSort[]
   created_by: number | null
   created_at: string
   updated_at: string
@@ -496,26 +576,74 @@ export interface ListViewAvailableField {
   group_name: string
 }
 
+/** 视图的筛选规则：只看哪些行 */
+export interface ListViewFilter {
+  code: string
+  operator: string
+  value?: any
+}
+
+/** 视图的排序规则：按什么排 */
+export interface ListViewSort {
+  code: string
+  order: 'asc' | 'desc'
+}
+
+/** 可参与筛选 / 排序的字段（后端按 entity 给出映射表） */
+export interface ListViewFilterableField {
+  code: string
+  label: string
+  type: 'text' | 'number' | 'date' | 'bool'
+}
+
 export const listViewApi = {
   // 取默认视图（entity_type + is_default=true 合并查询）
-  getDefault: (entity_type: ListViewEntityType) =>
-    http.get<any, any>('/list-views', { params: { entity_type, is_default: 'true' } }),
+  // 传 name 可精确取同一维度下的指定视图（如 lead 的「对接池」）
+  getDefault: (entity_type: ListViewEntityType, name?: string) =>
+    http.get<any, any>('/list-views', { params: { entity_type, is_default: 'true', name } }),
 
   // 单个视图
   get: (id: number) => http.get<any, any>(`/list-views/${id}`),
 
   // 列出某 entity 的所有视图
-  listByEntity: (entity_type: ListViewEntityType) =>
-    http.get<any, any>('/list-views', { params: { entity_type } }),
+  // 可再按 view_kind / client 收窄（列表页的视图切换器用）
+  listByEntity: (entity_type: ListViewEntityType, view_kind?: ListViewKind, client?: ListViewClient) =>
+    http.get<any, any>('/list-views', { params: { entity_type, view_kind, client } }),
+
+  // 列出全部视图（视图编排页用）
+  list: () => http.get<any, any>('/list-views'),
 
   // 可用字段池
   availableFields: (entity_type: ListViewEntityType) =>
     http.get<any, any>('/list-views/available-fields', { params: { entity_type } }),
 
+  // 可参与筛选 / 排序的字段（视图编排页配筛选条件用）
+  filterableFields: (entity_type: ListViewEntityType) =>
+    http.get<any, any>('/list-views/filterable-fields', { params: { entity_type } }),
+
   // 更新（admin）
-  update: (id: number, data: { name?: string; fields?: ListViewField[] }) =>
+  // fields 里只提交 code + 覆盖项（label/formatter 留空表示继承字段库）
+  update: (id: number, data: { name?: string; fields?: any[]; filters?: any[]; sorts?: any[] }) =>
     http.put<any, any>(`/list-views/${id}`, data),
 
   // 设为默认（admin）
-  setDefault: (id: number) => http.post<any, any>(`/list-views/${id}/set-default`)
+  setDefault: (id: number) => http.post<any, any>(`/list-views/${id}/set-default`),
+
+  // 新建视图（admin）
+  create: (data: {
+    entity_type: ListViewEntityType
+    name: string
+    view_kind?: ListViewKind
+    client?: ListViewClient
+    fields?: any[]
+    filters?: any[]
+    sorts?: any[]
+    is_default?: boolean
+  }) => http.post<any, any>('/list-views', data),
+
+  // 复制视图（admin）—— 后端自动加「副本」后缀
+  duplicate: (id: number) => http.post<any, any>(`/list-views/${id}/duplicate`),
+
+  // 删除视图（admin）—— 系统视图不可删
+  deleteView: (id: number) => http.delete<any, any>(`/list-views/${id}`)
 }

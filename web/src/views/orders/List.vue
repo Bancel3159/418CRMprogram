@@ -6,6 +6,13 @@
         <n-button v-if="userStore.isAdmin" @click="goUploadTemplates">上传模板</n-button>
         <n-button v-if="userStore.isAdmin" type="primary" @click="goImport">手动导入</n-button>
       </n-space>
+      <ViewSwitcher
+        :model-value="activeViewId"
+        :views="views"
+        :filters="filters"
+        :sorts="sorts"
+        @update:model-value="onPickView"
+      />
     </div>
 
     <!-- 过滤栏 -->
@@ -38,10 +45,12 @@
 <script setup lang="ts">
 import { ref, reactive, h, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NButton, NSpace, NTag, NSelect, NInput, NDatePicker, NCard, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
-import { orderApi, gameApi, listViewApi, type Order, type ListViewField } from '@/api/modules'
-import { formatAmount, currencyLabel, loadCurrencies } from '@/utils/currency'
+import { NButton, NSpace, NSelect, NInput, NDatePicker, NCard, NDataTable, useMessage, type DataTableColumns } from 'naive-ui'
+import { orderApi, gameApi, type Order } from '@/api/modules'
+import { loadCurrencies } from '@/utils/currency'
+import { useFieldView } from '@/composables/useFieldView'
 import { useUserStore } from '@/stores/user'
+import ViewSwitcher from '@/components/ViewSwitcher.vue'
 
 const message = useMessage()
 const router = useRouter()
@@ -93,27 +102,33 @@ const statusOptions = [
 ]
 
 // ===== 视图配置 + 动态列 =====
-const viewFields = ref<ListViewField[]>([])
-
-async function loadDefaultView() {
-  try {
-    const resp: any = await listViewApi.getDefault('order')
-    viewFields.value = (resp.data?.fields || []) as ListViewField[]
-  } catch (e) {
-    viewFields.value = []
+// P17 字段中心：视图编排与字段定义由后端 field-context 一次返回，
+// 显示名已在后端按「视图覆盖 > 字段注册表」继承完成
+// P19：视图可切换，且自带筛选 / 排序 —— 切视图后重新拉数据
+const {
+  columns: fieldColumns,
+  reload: reloadFieldView,
+  views,
+  viewId: activeViewId,
+  filters,
+  sorts,
+  setView
+} = useFieldView({
+  entity: 'order',
+  ellipsis: true,
+  onChange: () => {
+    pagination.page = 1
+    loadList()
   }
+})
+
+async function onPickView(id: number) {
+  await setView(id)
 }
 
 const dynamicColumns = computed<DataTableColumns<Order>>(() => {
-  // 操作列固定加在最后
-  const cols: DataTableColumns<Order> = viewFields.value.map((f) => ({
-    title: f.label,
-    key: f.code,
-    width: f.width || undefined,
-    align: (f.align as any) || 'left',
-    ellipsis: { tooltip: true },
-    render: renderCellFor(f)
-  }))
+  // 操作列固定加在最后（复制一份，避免污染 computed 缓存的数组）
+  const cols: DataTableColumns<Order> = [...(fieldColumns.value as any[])] as DataTableColumns<Order>
   cols.push({
     title: '操作',
     key: 'actions',
@@ -122,114 +137,6 @@ const dynamicColumns = computed<DataTableColumns<Order>>(() => {
   })
   return cols
 })
-
-function renderCellFor(f: ListViewField) {
-  const code = f.code
-  const fmt = f.formatter || 'default'
-
-  // raw_payload.<key>
-  if (code.startsWith('raw_payload.')) {
-    const key = code.substring('raw_payload.'.length)
-    return (row: Order) => {
-      const val = (row as any).raw_payload?.[key]
-      if (val === undefined || val === null || val === '') return '—'
-      return formatByFormatter(fmt, val, code)
-    }
-  }
-
-  // lead_joined.* - 通过 row.lead.* 取
-  if (code.startsWith('lead_')) {
-    const leadField = code.substring('lead_'.length)
-    const leadAccessor: Record<string, string> = {
-      player_username: 'player_username',
-      player_game_name: 'player_game_name',
-      player_country: 'player_country',
-      region: 'region',
-      is_target: 'is_target',
-      creator: '__creator_name',
-      claimer: '__claimer_name'
-    }
-    return (row: Order) => {
-      const lead = (row as any).lead
-      if (!lead) return '—'
-      let val: any
-      if (leadAccessor[leadField] === '__creator_name') val = lead.creator?.real_name || lead.creator?.username
-      else if (leadAccessor[leadField] === '__claimer_name') val = lead.claimed_by_user?.real_name || lead.claimed_by_user?.username
-      else val = lead[leadAccessor[leadField]]
-      if (val === undefined || val === null || val === '') return '—'
-      return formatByFormatter(fmt, val, code)
-    }
-  }
-
-  return (row: Order) => {
-    const val = getRaw(row, code)
-    if (val === undefined || val === null || val === '') return '—'
-    return formatByFormatter(fmt, val, code)
-  }
-}
-
-function getRaw(row: any, code: string): any {
-  if (code in row) return row[code]
-  const parts = code.split('.')
-  let cur: any = row
-  for (const p of parts) {
-    if (cur == null) return ''
-    cur = cur[p]
-  }
-  return cur
-}
-
-function formatByFormatter(fmt: string, val: any, _code: string): any {
-  switch (fmt) {
-    case 'datetime':
-      return new Date(val).toLocaleString('zh-CN', { hour12: false })
-    case 'date':
-      return new Date(val).toLocaleDateString('zh-CN')
-    case 'number':
-      return typeof val === 'number' ? val.toLocaleString('zh-CN') : String(val)
-    case 'money':
-      // 金额只显示数字,货币符号单独一列(currency_tag)
-      return formatAmount(val)
-    case 'currency_tag': {
-      // 币种显示「名称(符号)」,如 人民币(¥) / 美元($);取不到注册表就退回 code
-      return currencyLabel(val as string) || (val ? String(val) : '—')
-    }
-    case 'order_status_tag': {
-      const map: Record<string, { t: string; l: string }> = {
-        paid: { t: 'success', l: '已支付' },
-        refunded: { t: 'default', l: '已退款' },
-        pending: { t: 'warning', l: '待支付' },
-        cancelled: { t: 'error', l: '已取消' }
-      }
-      const m = map[val as string] || { t: 'default', l: String(val) }
-      return h(NTag, { type: m.t as any, size: 'small' }, () => m.l)
-    }
-    case 'source_tag': {
-      const map: Record<string, { t: string; l: string }> = {
-        manual: { t: 'info', l: '手动' },
-        api: { t: 'info', l: 'API' },
-        webhook: { t: 'info', l: 'Webhook' }
-      }
-      const m = map[val as string] || { t: 'default', l: String(val) }
-      return h(NTag, { type: m.t as any, size: 'small' }, () => m.l)
-    }
-    case 'attribution_tag': {
-      const map: Record<string, { t: string; l: string }> = {
-        auto_attributed: { t: 'success', l: '自动' },
-        manual_attributed: { t: 'success', l: '人工' },
-        pending_attribution: { t: 'warning', l: '待绑定' }
-      }
-      const m = map[val as string] || { t: 'default', l: String(val) }
-      return h(NTag, { type: m.t as any, size: 'small' }, () => m.l)
-    }
-    case 'first_charge_tag':
-      return h(NTag, { size: 'small', type: val ? 'success' : 'default' }, () => val ? '首单' : '否')
-    case 'target_tag':
-      return h(NTag, { size: 'small', type: val === 'target' ? 'success' : 'default' }, () => val === 'target' ? '目标' : '非目标')
-    default:
-      return String(val)
-  }
-}
 
 // ===== 数据加载 =====
 async function loadList() {
@@ -247,6 +154,8 @@ async function loadList() {
     if (filter.player_id) params.player_id = filter.player_id
     if (filter.start_date) params.start_date = filter.start_date
     if (filter.end_date) params.end_date = filter.end_date
+    // 视图 id —— 后端按视图自带的筛选 / 排序改写查询
+    if (activeViewId.value) params.view_id = activeViewId.value
 
     const resp: any = await orderApi.list(params)
     orders.value = resp.data?.list || []
@@ -308,7 +217,7 @@ function goUploadTemplates() {
 
 onMounted(async () => {
   loadCurrencies()
-  await loadDefaultView()
+  await reloadFieldView()
   loadGames()
   loadList()
 })
@@ -317,8 +226,9 @@ onMounted(async () => {
 <style scoped>
 .page-header {
   display: flex;
-  justify-content: flex-start;
+  justify-content: space-between;
   align-items: center;
+  gap: 12px;
   margin-bottom: 16px;
 }
 </style>

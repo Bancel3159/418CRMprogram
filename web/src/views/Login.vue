@@ -48,7 +48,7 @@
       </n-form>
 
       <div class="tips">
-        <p>默认账号：admin / admin123</p>
+        <p>v0.1.0 · 后台 · Developed by 418</p>
       </div>
     </div>
   </div>

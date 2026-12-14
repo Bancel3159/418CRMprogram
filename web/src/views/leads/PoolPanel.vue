@@ -20,10 +20,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, h } from 'vue'
+import { ref, onMounted, h, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { NDataTable, NButton, NSpace, NInput, NTag, useMessage, type DataTableColumns } from 'naive-ui'
+import { NDataTable, NButton, NSpace, NInput, useMessage, type DataTableColumns } from 'naive-ui'
 import { leadApi, type Lead } from '@/api/modules'
+import { useFieldView } from '@/composables/useFieldView'
 
 const router = useRouter()
 const message = useMessage()
@@ -35,24 +36,18 @@ const filterKeyword = ref('')
 
 const pagination = ref({ page: 1, pageSize: 20, itemCount: 0, showSizePicker: true, pageSizes: [10, 20, 50] })
 
-const columns: DataTableColumns<Lead> = [
-  { title: 'ID', key: 'id', width: 60 },
-  { title: '游戏', key: 'game.code', width: 80, render: (row: Lead) => row.game?.code || '-' },
-  { title: '玩家 ID', key: 'player_id', width: 140 },
-  { title: '玩家名', key: 'player_game_name', width: 120 },
-  { title: '渠道', key: 'channel', width: 100 },
-  { title: '国家', key: 'player_country', width: 80 },
-  { title: '区服', key: 'region', width: 80 },
-  { title: '年龄', key: 'player_age', width: 60 },
-  {
-    title: '是否目标',
-    key: 'is_target',
-    width: 90,
-    render: (row: Lead) => h(NTag, { type: row.is_target === 'target' ? 'success' : 'default', size: 'small' }, () => row.is_target === 'target' ? '目标' : '非目标')
-  },
-  { title: '提交时间', key: 'created_at', width: 170 },
-  { title: '前端GS工', key: 'creator.real_name', width: 100, render: (row: Lead) => row.creator?.real_name || row.creator?.username },
-  {
+// ===== 视图配置 + 动态列 =====
+// P17 字段中心：对接池的列在「配置中心 → 视图编排」里配置
+// P19：视图固定为「对接池」（它有自己的 tab），但筛选 / 排序依然生效
+const { columns: fieldColumns, reload: reloadFieldView, viewId: activeViewId } = useFieldView({
+  entity: 'lead',
+  name: '对接池'
+})
+
+const columns = computed<DataTableColumns<Lead>>(() => {
+  // 复制一份，避免 push 污染 computed 缓存的数组
+  const cols: DataTableColumns<Lead> = [...(fieldColumns.value as any[])] as DataTableColumns<Lead>
+  cols.push({
     title: '操作',
     key: 'actions',
     width: 120,
@@ -61,15 +56,18 @@ const columns: DataTableColumns<Lead> = [
       h(NButton, { size: 'small', type: 'primary', onClick: () => handleClaim(row) }, () => '抢单'),
       h(NButton, { size: 'small', text: true, onClick: () => router.push(`/leads/${row.id}`) }, () => '详情')
     ])
-  }
-]
+  })
+  return cols
+})
 
 async function loadList() {
   loading.value = true
   try {
     const resp: any = await leadApi.pool({
       page: pagination.value.page,
-      page_size: pagination.value.pageSize
+      page_size: pagination.value.pageSize,
+      // 视图 id —— 后端按视图自带的筛选 / 排序改写查询
+      ...(activeViewId.value ? { view_id: activeViewId.value } : {})
     })
     leads.value = resp.data.list || []
     total.value = resp.data.total || 0
@@ -90,7 +88,10 @@ async function handleClaim(row: Lead) {
   } catch {}
 }
 
-onMounted(loadList)
+onMounted(async () => {
+  await reloadFieldView()
+  loadList()
+})
 </script>
 
 <style scoped>

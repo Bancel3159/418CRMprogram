@@ -239,19 +239,20 @@ try {
   Assert-Eq $firstNos.Count 1 '列表里首单只有 1 笔'
   Assert-Eq $firstNos[0] "$player-A" '列表里首单是最早的 A'
 
-  # A/B 分账按「库内其它订单 + 本次应增量」断言:
-  # /orders/stats 的分账 / 待归属 / 付费人数 / 趋势都不套用 game_id 与日期筛选(既有缺陷,本次未修),
-  # 只有 total_orders / total_revenue 套用 —— 所以分账只能按全量对账,日期筛选只断言总览两项。
-  $dbA = [int](Invoke-Psql "SELECT count(*) FROM orders WHERE status = 'paid' AND lead_id IS NOT NULL AND is_first_charge = true AND deleted_at IS NULL AND player_id <> '$player'")
-  $dbB = [int](Invoke-Psql "SELECT count(*) FROM orders WHERE status = 'paid' AND lead_id IS NOT NULL AND is_first_charge = false AND deleted_at IS NULL AND player_id <> '$player'")
+  # A/B 分账按「同一套筛选下库内的数」断言:
+  # /orders/stats 的分账 / 付费人数 / 趋势现在跟总览一样套 game_id + 日期筛选(2026-12-14 修),
+  # 所以期望值要带上同样的 game_id 与日期条件,现场查库算。
+  $dbA = [int](Invoke-Psql "SELECT count(*) FROM orders WHERE status = 'paid' AND lead_id IS NOT NULL AND is_first_charge = true AND deleted_at IS NULL AND game_id=$GameId AND order_time >= '$Day 00:00:00' AND order_time < '$nextDay 00:00:00'")
+  $dbB = [int](Invoke-Psql "SELECT count(*) FROM orders WHERE status = 'paid' AND lead_id IS NOT NULL AND is_first_charge = false AND deleted_at IS NULL AND game_id=$GameId AND order_time >= '$Day 00:00:00' AND order_time < '$nextDay 00:00:00'")
+  $dbP = [int](Invoke-Psql "SELECT count(DISTINCT player_id) FROM orders WHERE status = 'paid' AND deleted_at IS NULL AND game_id=$GameId AND order_time >= '$Day 00:00:00' AND order_time < '$nextDay 00:00:00'")
   $st = Invoke-Api -Method 'GET' -Path "/orders/stats?game_id=$GameId&start_date=$Day&end_date=$Day" -Token $token
   Assert-Status $st 200 'GET /orders/stats'
   $ov = $st.Body.data.overview
   Assert-Eq $ov.total_orders 3 "$Day 当天订单数(日期筛选生效)"
   Assert-Eq $ov.total_revenue 60 "$Day 当天流水(日期筛选生效)"
-  Assert-Eq $ov.a_team_orders ($dbA + 1) "a_team_orders = 库内其它首单 $dbA + 本次 1 笔"
-  Assert-Eq $ov.b_team_orders ($dbB + 3) "b_team_orders = 库内其它后续单 $dbB + 本次 3 笔"
-  Write-Host "  [NOTE] /orders/stats 的 A/B 分账不套用 game_id / 日期筛选(既有缺陷,本次未修)" -ForegroundColor Yellow
+  Assert-Eq $ov.paid_players $dbP 'paid_players = 该游戏当天去重玩家数'
+  Assert-Eq $ov.a_team_orders $dbA 'a_team_orders = 该游戏当天已归属的首单数'
+  Assert-Eq $ov.b_team_orders $dbB 'b_team_orders = 该游戏当天已归属的后续单数'
 
   # ---------------------------------------------------------------- 4. 日期筛选
 

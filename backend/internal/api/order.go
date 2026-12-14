@@ -413,10 +413,69 @@ type OrderStatsFilter struct {
 	GameID    uint   `form:"game_id"`
 	StartDate string `form:"start_date"`
 	EndDate   string `form:"end_date"`
-	GroupBy   string `form:"group_by"` // day/game/team
+	// Start / End 是看板「近 N 天」选择器用的别名:
+	// 看板那套参数名是 start / end(见 web/src/views/Dashboard.vue),订单列表那套是
+	// start_date / end_date。两个都认,start_date / end_date 优先。
+	Start   string `form:"start"`
+	End     string `form:"end"`
+	GroupBy string `form:"group_by"` // day/game/team
+}
+
+// dateRange 解析实际生效的日期区间(空串 = 不限)
+//
+// 优先 start_date / end_date,没有再用 start / end(看板那套)。
+func (f OrderStatsFilter) dateRange() (string, string) {
+	start, end := f.StartDate, f.EndDate
+	if start == "" {
+		start = f.Start
+	}
+	if end == "" {
+		end = f.End
+	}
+	return start, end
+}
+
+// orderStatsBase 订单统计基座(每次调用返回一条独立查询,可安全给多个聚合复用)
+//
+// 统一口径:game_id + 日期区间 + 可见范围(lead_id IN 可见 lead)。
+// status 由调用方决定(paidBase 用 status=paid,allBase 不限状态)。
+//
+// ⚠️ WHERE 条件里的列名一律带 orders. 前缀:按游戏趋势那条要 LEFT JOIN games,
+// 而 games 也有 status 列,不加前缀 PG 会报 "column reference is ambiguous"。
+//
+// ⚠️ 不要用 db.Session(&gorm.Session{NewDB: true}) 复用条件:
+// NewDB 会把条件全清掉(Model 也丢,SQL 会缺 FROM,聚合直接返回 0)。
+// 这里每条聚合各取一条基座,互不污染(带条件的查询复用同一条会被 Select / Group 弄脏)。
+func (r *Router) orderStatsBase(c *gin.Context, f OrderStatsFilter, startDate, endDate string) *gorm.DB {
+	q := r.DB.Model(&model.Order{})
+
+	if f.GameID > 0 {
+		q = q.Where("orders.game_id = ?", f.GameID)
+	}
+	if startDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", startDate, time.Local); err == nil {
+			q = q.Where("orders.order_time >= ?", t)
+		}
+	}
+	if endDate != "" {
+		if t, err := time.ParseInLocation("2006-01-02", endDate, time.Local); err == nil {
+			q = q.Where("orders.order_time < ?", t.AddDate(0, 0, 1))
+		}
+	}
+
+	// ============ 权限范围过滤 ============
+	// 非 admin:只统计"可见 lead"名下已归属的订单(可见范围见 scope.go)
+	// 未归属(lead_id IS NULL)的订单只有 admin 看得到
+	if scope, scopeRestricted := r.visibleLeadScope(c); scopeRestricted {
+		q = q.Where("orders.lead_id IN (?)", scope)
+	}
+	return q
 }
 
 // orderStats 订单统计(charge/revenue/ARPU/业绩分账)
+//
+// 口径统一:总览 / 付费人数 / A/B 分账 / 趋势全部套同一套筛选
+// (game_id + 日期区间 + 可见范围),不再出现"总览是筛选后的、分账和趋势是全量"的错位。
 func (r *Router) orderStats(c *gin.Context) {
 	var filter OrderStatsFilter
 	if err := c.ShouldBindQuery(&filter); err != nil {
@@ -426,51 +485,44 @@ func (r *Router) orderStats(c *gin.Context) {
 	if filter.GroupBy == "" {
 		filter.GroupBy = "day"
 	}
+	startDate, endDate := filter.dateRange()
 
-	q := r.DB.Model(&model.Order{}).Where("status = ?", model.OrderStatusPaid)
-
-	if filter.GameID > 0 {
-		q = q.Where("game_id = ?", filter.GameID)
+	// 每条聚合都拿一条全新的基座查询(带条件的基座复用同一条会被 Select / Group 污染)
+	paidBase := func() *gorm.DB {
+		return r.orderStatsBase(c, filter, startDate, endDate).Where("orders.status = ?", model.OrderStatusPaid)
 	}
-	if filter.StartDate != "" {
-		if t, err := time.ParseInLocation("2006-01-02", filter.StartDate, time.Local); err == nil {
-			q = q.Where("order_time >= ?", t)
-		}
+	allBase := func() *gorm.DB {
+		return r.orderStatsBase(c, filter, startDate, endDate)
 	}
-	if filter.EndDate != "" {
-		if t, err := time.ParseInLocation("2006-01-02", filter.EndDate, time.Local); err == nil {
-			q = q.Where("order_time < ?", t.AddDate(0, 0, 1))
-		}
+	// 全局口径(不套日期):待绑定是"当前积压",跟统计区间无关
+	globalBase := func() *gorm.DB {
+		return r.orderStatsBase(c, filter, "", "")
 	}
 
-	// ============ 权限范围过滤 ============
-	// 非 admin:只统计"可见 lead"名下已归属的订单(可见范围见 scope.go)
-	// 未归属(lead_id IS NULL)的订单只有 admin 看得到
-	scope, scopeRestricted := r.visibleLeadScope(c)
-	if scopeRestricted {
-		q = q.Where("lead_id IN (?)", scope)
+	// 聚合出错直接报错,不静默给 0(静默 0 会被当成"这段时间没有数据")
+	fail := func(err error) {
+		response.FailWithStatus(c, http.StatusInternalServerError, 500, "统计查询失败: "+err.Error())
 	}
 
 	// 总览
 	var totalAmount float64
+	if err := paidBase().Select("COALESCE(SUM(amount),0)").Scan(&totalAmount).Error; err != nil {
+		fail(err)
+		return
+	}
+
 	var totalCount int64
-	var pendingCount int64
-	q.Session(&gorm.Session{}).Select("COALESCE(SUM(amount),0)").Scan(&totalAmount)
-	q.Session(&gorm.Session{}).Count(&totalCount)
-
-	pendingQ := r.DB.Model(&model.Order{}).Where("attribution_status = ?", model.AttributionPending)
-	if scopeRestricted {
-		pendingQ = pendingQ.Where("lead_id IN (?)", scope)
+	if err := paidBase().Count(&totalCount).Error; err != nil {
+		fail(err)
+		return
 	}
-	pendingQ.Count(&pendingCount)
 
-	// 按玩家去重人数
-	paidQ := r.DB.Model(&model.Order{}).Where("status = ?", model.OrderStatusPaid)
-	if scopeRestricted {
-		paidQ = paidQ.Where("lead_id IN (?)", scope)
-	}
+	// 按玩家去重人数(与总览同一套筛选)
 	var paidPlayers int64
-	paidQ.Distinct("player_id").Count(&paidPlayers)
+	if err := paidBase().Distinct("player_id").Count(&paidPlayers).Error; err != nil {
+		fail(err)
+		return
+	}
 
 	arpu := 0.0
 	if paidPlayers > 0 {
@@ -479,30 +531,48 @@ func (r *Router) orderStats(c *gin.Context) {
 
 	// 统计范围里出现过的币种(前端用币种注册表解析符号)
 	var statCurrencies []string
-	q.Session(&gorm.Session{}).Distinct("currency").Pluck("currency", &statCurrencies)
-
-	overview := gin.H{
-		"total_revenue":   totalAmount,
-		"total_orders":    totalCount,
-		"paid_players":    paidPlayers,
-		"arpu":            arpu,
-		"pending_orders":  pendingCount,
-		"currencies":      statCurrencies,
+	if err := paidBase().Distinct("currency").Pluck("currency", &statCurrencies).Error; err != nil {
+		fail(err)
+		return
 	}
 
-	// A/B 业绩分账(已归属订单)
+	// 待人工绑定
+	//   pending_orders          = 当前积压(套 game_id + 可见范围;不套日期 —— 它是"当前待处理"的积压,不是区间指标)
+	//   pending_orders_in_range = 区间内待绑定(套全部筛选)
+	var pendingCount int64
+	if err := globalBase().Where("attribution_status = ?", model.AttributionPending).Count(&pendingCount).Error; err != nil {
+		fail(err)
+		return
+	}
+
+	var pendingInRange int64
+	if err := allBase().Where("attribution_status = ?", model.AttributionPending).Count(&pendingInRange).Error; err != nil {
+		fail(err)
+		return
+	}
+
+	overview := gin.H{
+		"total_revenue":           totalAmount,
+		"total_orders":            totalCount,
+		"paid_players":            paidPlayers,
+		"arpu":                    arpu,
+		"pending_orders":          pendingCount,
+		"pending_orders_in_range": pendingInRange,
+		"currencies":              statCurrencies,
+	}
+
+	// A/B 业绩分账(已归属订单,与总览同一套筛选)
 	var typeStats []struct {
 		IsFirstCharge bool
 		TotalAmount   float64
 		Count         int64
 	}
-	splitQ := r.DB.Model(&model.Order{}).
-		Select("is_first_charge, COALESCE(SUM(amount),0) as total_amount, COUNT(*) as count").
-		Where("status = ? AND lead_id IS NOT NULL", model.OrderStatusPaid)
-	if scopeRestricted {
-		splitQ = splitQ.Where("lead_id IN (?)", scope)
+	if err := paidBase().Where("orders.lead_id IS NOT NULL").
+		Select("orders.is_first_charge, COALESCE(SUM(orders.amount),0) as total_amount, COUNT(*) as count").
+		Group("orders.is_first_charge").Scan(&typeStats).Error; err != nil {
+		fail(err)
+		return
 	}
-	splitQ.Group("is_first_charge").Scan(&typeStats)
 
 	aTeamRevenue := 0.0
 	bTeamRevenue := 0.0
@@ -531,13 +601,12 @@ func (r *Router) orderStats(c *gin.Context) {
 			TotalAmount float64
 			Count       int64
 		}
-		dayQ := r.DB.Model(&model.Order{}).
-			Select("DATE(order_time) as date, COALESCE(SUM(amount),0) as total_amount, COUNT(*) as count").
-			Where("status = ?", model.OrderStatusPaid)
-		if scopeRestricted {
-			dayQ = dayQ.Where("lead_id IN (?)", scope)
+		if err := paidBase().
+			Select("DATE(orders.order_time) as date, COALESCE(SUM(orders.amount),0) as total_amount, COUNT(*) as count").
+			Group("DATE(orders.order_time)").Order("date ASC").Scan(&rows).Error; err != nil {
+			fail(err)
+			return
 		}
-		dayQ.Group("DATE(order_time)").Order("date ASC").Scan(&rows)
 		for _, row := range rows {
 			trends = append(trends, gin.H{
 				"date":   row.Date.Format("2006-01-02"),
@@ -553,16 +622,15 @@ func (r *Router) orderStats(c *gin.Context) {
 			TotalAmount float64
 			Count       int64
 		}
-		gameQ := r.DB.Model(&model.Order{}).
-			Select("orders.game_id, games.code as game_code, games.name as game_name, COALESCE(SUM(orders.amount),0) as total_amount, COUNT(*) as count").
+		if err := paidBase().
 			Joins("LEFT JOIN games ON games.id = orders.game_id").
-			Where("orders.status = ?", model.OrderStatusPaid)
-		if scopeRestricted {
-			gameQ = gameQ.Where("orders.lead_id IN (?)", scope)
-		}
-		gameQ.Group("orders.game_id, games.code, games.name").
+			Select("orders.game_id, games.code as game_code, games.name as game_name, COALESCE(SUM(orders.amount),0) as total_amount, COUNT(*) as count").
+			Group("orders.game_id, games.code, games.name").
 			Order("total_amount DESC").
-			Scan(&rows)
+			Scan(&rows).Error; err != nil {
+			fail(err)
+			return
+		}
 		for _, row := range rows {
 			trends = append(trends, gin.H{
 				"game_id":   row.GameID,

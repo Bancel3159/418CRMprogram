@@ -310,9 +310,12 @@ function formatDuration(seconds: number): string {
 function dateRange(p: string) {
   const end = new Date()
   const start = new Date(end.getTime() - parseInt(p) * 24 * 3600 * 1000)
+  // 用本地日期拼串:toISOString() 给的是 UTC 日期,UTC+8 下 00:00~08:00 会整体差一天
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return {
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10)
+    start: fmt(start),
+    end: fmt(end)
   }
 }
 

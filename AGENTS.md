@@ -1111,13 +1111,45 @@ deleteView(id)      // DELETE /list-views/:id
 
 ### 6.20.8 还没修的(报告里列了但不在 7 步内)
 
-- `/orders/stats` 的 **A/B 分账、待归属数、付费人数、趋势都不套用 `game_id` / 日期筛选**;
-  且看板传的是 `start` / `end`,后端只认 `start_date` / `end_date` → 看板「订单数据」卡片其实是全量数字
 - `top-staff` / `top-maintainer` 的 raw JOIN 不过滤软删用户
 - 对接池列表 B 员工能看见待认领注册,但 `GET /leads/:id` 对范围外注册返回 403
   (`desktop-follow/src/views/Pool.vue` 的「查看详情」是死按钮)
 - WS Hub 死锁、webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权、
   桌面端 401 跳转与上传地址、无 CSP、文档漂移、验证脚本假绿、`dev-stop.ps1` 旧端口
+
+### 6.21 /orders/stats 筛选口径(2026-12-14)
+
+**修之前的毛病**
+
+- `A/B 分账`、`付费人数`、`趋势`、`待归属数` **都不套 `game_id` / 日期筛选** —— 只有总览套了,
+  于是同一张卡里"总流水"是筛选后的、"前端/后端业绩"是全量的
+- 看板传的是 `start` / `end`(近 N 天选择器),后端只认 `start_date` / `end_date`
+  → **日期筛选完全不生效**,看板「订单数据」卡片一直是全量数字
+- 聚合的 `Error` 全被忽略:SQL 出错(JOIN 之后列名歧义)也照样返回 0 / 空数组,看不出是"没数据"
+
+**改法**(`backend/internal/api/order.go`)
+
+- 抽出 `orderStatsBase()`:统一基座 = `game_id` + 日期区间 + 可见范围(`lead_id IN 可见 lead`),
+  每条聚合各取一条(带条件的查询复用同一条会被 `Select` / `Group` 弄脏)
+- 日期参数两个名字都认:`start_date` / `end_date` 为主,`start` / `end` 作别名
+- 总览 / 付费人数 / A/B 分账 / 趋势(按天、按游戏)全部套同一套筛选
+- `pending_orders` = 当前积压(套 `game_id` + 可见范围,**不套日期** —— 它是"当前待处理"的积压,
+  不是区间指标);新增 `pending_orders_in_range` = 区间内待绑定
+- WHERE 里的列名一律带 `orders.` 前缀(按游戏趋势要 `LEFT JOIN games`,而 `games` 也有 `status` 列,
+  不加前缀 PG 报 `column reference "status" is ambiguous`)
+- 聚合出错直接返回 500,不再静默给 0 / 空数组
+
+**前端**(`web/src/views/Dashboard.vue`)
+
+- `dateRange()` 改用本地日期拼串 —— 原来用 `toISOString().slice(0,10)`,那是 **UTC 日期**,
+  UTC+8 下 00:00~08:00 之间整个区间会差一天
+
+**验证**
+
+| 脚本 | 覆盖 | 断言数 |
+|------|------|--------|
+| `scripts/verify-order-stats-filter.ps1` | 统计口径(总览 / 付费人数 / 分账 / 趋势 / 待绑定 / 范围),期望值现场查库算 | 56 |
+| `scripts/verify-dashboard-order-stats.js` | 看板卡片实际渲染(headless Chrome,切周期看数字变不变) | 17 |
 
 ---
 
@@ -1539,6 +1571,30 @@ tag 只留 `not null`(DB 列上的 default 保持不变,GORM 会显式写入 Go 
 「模板引用了没导入的组件」它会报 TS 错误,但**运行时只是警告**——
 所以类型过了 ≠ 交互能跑,必须真点一次。
 
+### 7.29 聚合查询的两个坑:GORM Session 与"静默返回 0"(2026-12-14)
+
+**坑 1:`Session(&gorm.Session{NewDB: true})` 会把条件全清掉**
+
+- `db.Session(&gorm.Session{})`(不带 NewDB)**是保留条件**的 —— 链上去的 `Where` 照常生效
+- `db.Session(&gorm.Session{NewDB: true})` 则是**全新会话**:条件、Model 全没,
+  SQL 会缺 `FROM`,`Scan` / `Count` 返回 0 且**不报错**
+- 排查手法:把 GORM 日志打开(`logger.Default.LogMode(logger.Info)`)看它到底发了什么 SQL,
+  别靠读 GORM 源码猜(`gorm.go` 的 `Session` 里 `clone: 1` 看着像"新建空 Statement",
+  实际是**克隆**原 Statement、条件还在 —— 我就被源码带偏过一次)
+
+**坑 2:聚合的 `Error` 不检查 = 失败也返回 0**
+
+`Scan` / `Count` 的 error 被丢掉时,SQL 写错(比如 JOIN 之后列名歧义)页面只看到"没有数据",
+排查方向会跑偏。`/orders/stats` 的按游戏趋势那条要 `LEFT JOIN games`,
+而 `games` 表也有 `status` 列 —— `WHERE status = 'paid'` 直接报
+`column reference "status" is ambiguous`,趋势整条查不出来。
+
+**改法**:聚合统一查 `err`,出错就返回 500;JOIN 之后 WHERE 里的列名**一律带表前缀**
+(`orders.status` / `orders.lead_id` / `orders.game_id`)。
+
+**顺带**:带条件的查询不要复用同一条(后面链的 `Select` / `Group` 会弄脏前面的),
+要几条聚合就抽个基座函数、每条各取一次。
+
 ---
 
 ## 9. 测试数据约定
@@ -1611,4 +1667,4 @@ cd E:\MyProject\418CRMprogram\backend
 
 ---
 
-**最后更新**:2026-12-14 · **全面体检修复 7 步**(6.20):`.env` 之前完全不生效(viper 前缀重复 → 一直用源码默认的 JWT 密钥)、订单/付费/流失/统计补齐范围校验、批量入库的首单标记(同一批多笔充值全被算成首单)、不带时区的时间一律按本地时区解析、视图日期值统一成 `yyyy-MM-dd` 字符串(顺带修掉带筛选的视图在订单/注册/对接池三个列表上直接 500 的老 bug)、订单列表「游戏代码」列整列为「—」、认领注册的行锁是 GORM v1 写法等于没锁、`orders` 补部分唯一索引 `(game_id, order_no)`、导入文件 20MB 上限、数据库备份脚本 + 最小 CI(空库跑迁移)+ `.gitattributes` · 前一轮:**P19 多维表格落地**(6.19.16):列表页加**视图切换器**(玩家/订单/注册列表/后端「我的玩家」,单视图时显示成标签保证可见,切换后列 + 筛选 + 排序一起换);`list_views` 加 **filters / sorts** 两列,新增 `backend/internal/api/view_rules.go` 规则引擎(每个 entity 一张「字段 → SQL 表达式」映射表,配置里塞不进 SQL;列表接口收 `view_id` 才套用规则,总数也跟着筛);`ListViewEditor` 加「筛选条件」「排序」两张卡片;**玩家角色名进玩家表**(`PlayerSummary.latest_player_game_name`,玩家聚合 SQL 重写成 CTE + LATERAL,顺带干掉每行 4 次的 N+1 查询并补上 `first_paid_at`/`last_paid_at`);视图友好名统一抽到 `web/src/utils/viewNames.ts` · 前一轮:**P18.3 字段库改多维表格形态**(6.19.15):字段库按「语义键+值形态」分组(102 个落点 → 60 行,「玩家 ID」只占一行 + 标出在哪 4 张表);新增 `field_definitions.description` 白话说明列(出厂 60 条,解决「一堆同名字段分不清」);显示名改成**点一下就地改**(整组同义字段一次同步);「使用于」改成**行内视图复选框**(勾上=该列表显示/取消=隐藏,直接写 view.fields);视图友好名映射(「默认视图」→ 玩家列表/订单列表/我的玩家);顺带修 `lead.game_id` 在列表渲染成原始 ID 的坑(source_key='game' → 显示游戏名) · 前一轮:**P18.2 视图升为一等公民**(6.19.13):视图编排改成「数据表 → 视图 → 字段」三层,补齐视图新建/复制/重命名/删除/设默认(后端 API 早就齐了,是前端没接 —— 见 6.19.13);字段库「使用于」从只读改成双向,可把字段直接加入/移出任意视图的字段池;`ListViewEditor` 加 `viewId` prop(之前只能取默认视图,拿不到非默认视图);新增坑 7.28(重写组件时把弹窗模板弄丢 → 按钮点了没反应,教训:先在用户真实浏览器里点一次,reload 后好了就是用户 bundle 旧)· 待办 6.19.14:列表页视图切换器 + 视图筛选器(多维表格体验的另一半,等用户拍板) · 前一轮:P18.1 字段语义键重划 + 同义组标签统一(6.19.11 / 6.19.12):字段库加 `value_shape`(单值/多值/ID)列,同义判定改为「语义键 + 值形态」同时相同 —— 修掉「前端GS/后端GS」在字段库里有 5 个且含义不清的问题(ID / 名字 / 多值列表拆成三组,`released_by` 释放人独立),ID 类显示名加「 ID」后缀消歧;7 个同义组的出厂显示名统一(order 视角「关联注册」组去掉冗余「注册」前缀,`game_code`→游戏代码,`latest_username`→社交平台用户名,`lead_status`→注册状态),让「改一处全端生效」真正成立 · 更前:P18 字段中心(6.19):新增 `field_definitions` 表做字段定义唯一真相源 + `list_views` 加 view_kind/client 维度 + 显示名继承链 + 配置中心重组为「字段库/视图编排/字典管理/货币管理」+ 公共 formatters.ts + 扩展字段并入注册表 · P17 币种注册表 + 上传模板字段映射全量化 + 玩家手动导入页(6.18)。
+**最后更新**:2026-12-14 · **`/orders/stats` 筛选口径**(6.21):A/B 分账 / 付费人数 / 趋势 / 待归属数原本**都不套 `game_id` 与日期筛选**(同一张卡里"总流水"是筛选后的、"前端/后端业绩"是全量的);看板传的 `start` / `end` 后端只认 `start_date` / `end_date` → 日期筛选完全不生效,「订单数据」卡片一直是全量数字 —— 现在统一走 `orderStatsBase()`(游戏 + 日期 + 可见范围),两个参数名都认,聚合出错返回 500 而不是静默给 0;看板 `dateRange()` 改成用本地日期(原来 `toISOString()` 给的是 UTC 日期,UTC+8 下 00:00~08:00 差一天)· 前一轮:**全面体检修复 7 步**(6.20):`.env` 之前完全不生效(viper 前缀重复 → 一直用源码默认的 JWT 密钥)、订单/付费/流失/统计补齐范围校验、批量入库的首单标记(同一批多笔充值全被算成首单)、不带时区的时间一律按本地时区解析、视图日期值统一成 `yyyy-MM-dd` 字符串(顺带修掉带筛选的视图在订单/注册/对接池三个列表上直接 500 的老 bug)、订单列表「游戏代码」列整列为「—」、认领注册的行锁是 GORM v1 写法等于没锁、`orders` 补部分唯一索引 `(game_id, order_no)`、导入文件 20MB 上限、数据库备份脚本 + 最小 CI(空库跑迁移)+ `.gitattributes` · 前一轮:**P19 多维表格落地**(6.19.16):列表页加**视图切换器**(玩家/订单/注册列表/后端「我的玩家」,单视图时显示成标签保证可见,切换后列 + 筛选 + 排序一起换);`list_views` 加 **filters / sorts** 两列,新增 `backend/internal/api/view_rules.go` 规则引擎(每个 entity 一张「字段 → SQL 表达式」映射表,配置里塞不进 SQL;列表接口收 `view_id` 才套用规则,总数也跟着筛);`ListViewEditor` 加「筛选条件」「排序」两张卡片;**玩家角色名进玩家表**(`PlayerSummary.latest_player_game_name`,玩家聚合 SQL 重写成 CTE + LATERAL,顺带干掉每行 4 次的 N+1 查询并补上 `first_paid_at`/`last_paid_at`);视图友好名统一抽到 `web/src/utils/viewNames.ts` · 前一轮:**P18.3 字段库改多维表格形态**(6.19.15):字段库按「语义键+值形态」分组(102 个落点 → 60 行,「玩家 ID」只占一行 + 标出在哪 4 张表);新增 `field_definitions.description` 白话说明列(出厂 60 条,解决「一堆同名字段分不清」);显示名改成**点一下就地改**(整组同义字段一次同步);「使用于」改成**行内视图复选框**(勾上=该列表显示/取消=隐藏,直接写 view.fields);视图友好名映射(「默认视图」→ 玩家列表/订单列表/我的玩家);顺带修 `lead.game_id` 在列表渲染成原始 ID 的坑(source_key='game' → 显示游戏名) · 前一轮:**P18.2 视图升为一等公民**(6.19.13):视图编排改成「数据表 → 视图 → 字段」三层,补齐视图新建/复制/重命名/删除/设默认(后端 API 早就齐了,是前端没接 —— 见 6.19.13);字段库「使用于」从只读改成双向,可把字段直接加入/移出任意视图的字段池;`ListViewEditor` 加 `viewId` prop(之前只能取默认视图,拿不到非默认视图);新增坑 7.28(重写组件时把弹窗模板弄丢 → 按钮点了没反应,教训:先在用户真实浏览器里点一次,reload 后好了就是用户 bundle 旧)· 待办 6.19.14:列表页视图切换器 + 视图筛选器(多维表格体验的另一半,等用户拍板) · 前一轮:P18.1 字段语义键重划 + 同义组标签统一(6.19.11 / 6.19.12):字段库加 `value_shape`(单值/多值/ID)列,同义判定改为「语义键 + 值形态」同时相同 —— 修掉「前端GS/后端GS」在字段库里有 5 个且含义不清的问题(ID / 名字 / 多值列表拆成三组,`released_by` 释放人独立),ID 类显示名加「 ID」后缀消歧;7 个同义组的出厂显示名统一(order 视角「关联注册」组去掉冗余「注册」前缀,`game_code`→游戏代码,`latest_username`→社交平台用户名,`lead_status`→注册状态),让「改一处全端生效」真正成立 · 更前:P18 字段中心(6.19):新增 `field_definitions` 表做字段定义唯一真相源 + `list_views` 加 view_kind/client 维度 + 显示名继承链 + 配置中心重组为「字段库/视图编排/字典管理/货币管理」+ 公共 formatters.ts + 扩展字段并入注册表 · P17 币种注册表 + 上传模板字段映射全量化 + 玩家手动导入页(6.18)。

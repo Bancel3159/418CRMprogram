@@ -132,17 +132,25 @@ function check(cond, what) {
     const filePath = uj.data.path;
 
     // 2) 建一条带截图的注册
+    //    游戏 id 动态取 —— 写死 id=3 在不同库上指的不是同一个游戏(种子顺序会变)
+    const gamesResp = await fetch('/api/v1/games?page=1&page_size=1', { headers: h });
+    const gj = await gamesResp.json();
+    const gameList = (gj.data && gj.data.list) || (gj.data && gj.data.games) || (gj.data || []) || [];
+    if (!Array.isArray(gameList) || !gameList.length) {
+      return { ok: false, msg: 'no games: ' + JSON.stringify(gj).slice(0, 200) };
+    }
+    const gameId = gameList[0].id;
     const player = 'UPLIMG-' + Date.now().toString().slice(-8);
     const lr = await fetch('/api/v1/leads', {
       method: 'POST',
       headers: h,
       body: JSON.stringify({
-        game_id: 3, channel: 'verify', player_username: player, player_id: player,
+        game_id: gameId, channel: 'verify', player_username: player, player_id: player,
         is_target: 'not_target', screenshots: [filePath]
       })
     });
     const lj2 = await lr.json();
-    if (!lj2 || lj2.code !== 0) return { ok: false, msg: 'lead: ' + JSON.stringify(lj2).slice(0, 200), filePath };
+    if (!lj2 || lj2.code !== 0) return { ok: false, msg: 'lead: ' + JSON.stringify(lj2).slice(0, 200), filePath, gameId };
     const leadId = lj2.data.lead.id;
 
     // 3) 不带 token 请求同一个文件 → 应该 401

@@ -50,6 +50,21 @@ function connect(wsUrl, onEvent) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// CI 上 Vite 是冷启动 + 共享 runner 会抖动,固定 sleep 容易在渲染完成前就断言 —— 轮询等条件成立
+async function waitFor(c, expr, what, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let ok = false;
+    try { ok = await evalJs(c, expr); } catch { ok = false; }
+    if (ok) return true;
+    if (Date.now() > deadline) {
+      console.log('  [TIMEOUT] 等不到:' + what);
+      return false;
+    }
+    await sleep(500);
+  }
+}
+
 async function evalJs(c, expression) {
   const r = await c.send('Runtime.evaluate', {
     expression,
@@ -124,7 +139,39 @@ const TABLE_PROBE = `(() => {
 
   // ---------- 1. 订单列表:游戏代码列有值 ----------
   await c.send('Page.navigate', { url: APP + '/orders' });
-  await sleep(3000);
+  // 等首屏请求真的落地(loading 消失 + 有行或空态)——
+  // 不等就点「重置」的话,首屏那条(带过滤的)响应可能后到,把重置的结果盖回去
+  await waitFor(c, `(() => {
+    if (document.querySelector('.n-data-table-loading-wrapper')) return false;
+    return document.querySelectorAll('.n-data-table tbody tr').length > 0
+      || !!document.querySelector('.n-data-table-empty');
+  })()`, '订单列表首屏加载完成', 25000);
+
+  // ⚠️ 订单列表默认过滤「归属状态 = 待人工绑定」(见 web/src/views/orders/List.vue 的
+  //    filter.attribution_status 初值)。种子数据里订单全部已归属(待人工 = 0 笔),
+  //    默认过滤下表是空的 —— 断言「每行都有游戏代码」就无从谈起。
+  //    先点「重置」清掉过滤,再按全量订单断言(这才是「游戏代码列有值」要验的东西)。
+  //
+  //    判据不能用「行文本变了」—— 重渲染时文本的细微差异(空白/省略号)会提前触发,
+  //    读到的还是没刷新的旧表。要等**最后一个 /orders 请求不再带 attribution_status**
+  //    且 loading 消失、且有行,才算重置真的生效了。
+  const resetRes = await evalJs(c, `(() => {
+    const btn = [...document.querySelectorAll('button')].find(b => (b.innerText || '').trim() === '重置');
+    if (!btn) return { ok: false, why: 'no 重置 button' };
+    btn.click();
+    return { ok: true };
+  })()`);
+  console.log('\n[1] 清掉默认归属过滤 =', JSON.stringify(resetRes));
+  check(!!resetRes.ok, '订单列表有「重置」按钮可清掉默认过滤');
+  const resetOk = await waitFor(c, `(() => {
+    if (document.querySelector('.n-data-table-loading-wrapper')) return false;
+    const reqs = performance.getEntriesByType('resource').map(e => e.name).filter(u => u.includes('/api/v1/orders'));
+    const last = reqs.length ? reqs[reqs.length - 1] : '';
+    if (last.includes('attribution_status=pending_attribution')) return false;
+    return document.querySelectorAll('.n-data-table tbody tr').length > 0;
+  })()`, '重置后按全量订单重新加载', 25000);
+  check(resetOk, '重置后订单列表换成了全量订单(默认的「待人工绑定」过滤已清掉)');
+
   const orders = await evalJs(c, TABLE_PROBE);
   console.log('\n[1] 订单列表');
   console.log('  列头: ' + (orders.headers || []).join(' | '));
@@ -132,13 +179,17 @@ const TABLE_PROBE = `(() => {
   const codeCells = gi >= 0 ? (orders.cells || []).map((r) => r[gi]) : [];
   console.log('  游戏代码列取值: ' + JSON.stringify(codeCells));
   check(gi >= 0, '订单列表有「游戏代码」列');
+  check(orders.rowCount > 0, `订单列表有数据(${orders.rowCount} 行)`);
   check(codeCells.length > 0 && codeCells.every((v) => v && v !== '—'), '游戏代码列每一行都有值(不是「—」)');
   check(codeCells.some((v) => /^[A-Z0-9_]+$/.test(String(v))), '游戏代码列是游戏代码(如 P14PUBG)');
   await shot(c, 's5-orders.png');
 
   // ---------- 2. 注册列表:切换器不列出「对接池」 ----------
   await c.send('Page.navigate', { url: APP + '/leads?tab=list' });
-  await sleep(3000);
+  await waitFor(c, `(() => {
+    if (document.querySelector('.n-data-table-loading-wrapper')) return false;
+    return document.querySelectorAll('.n-data-table tbody tr').length > 0;
+  })()`, '注册列表渲染出行', 25000);
   const sw = await evalJs(c, `(() => {
     const el = document.querySelector('.view-switcher');
     const rows = [...document.querySelectorAll('.n-data-table tbody tr')];
@@ -159,7 +210,14 @@ const TABLE_PROBE = `(() => {
 
   // ---------- 3. 旧链接 /system/partners 不再白屏 ----------
   await c.send('Page.navigate', { url: APP + '/system/partners' });
-  await sleep(3200);
+  await waitFor(c, `(() => {
+    if (document.querySelector('.n-data-table-loading-wrapper')) return false;
+    const panes = [...document.querySelectorAll('.n-tab-pane')].filter(p => {
+      const r = p.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    return panes.length > 0 && document.querySelectorAll('.n-data-table tbody tr').length > 0;
+  })()`, '游戏管理页有可见 tab 内容且有行', 25000);
   const partners = await evalJs(c, `(() => {
     const tabs = [...document.querySelectorAll('.n-tabs .n-tabs-tab')].map(t => (t.innerText || '').trim());
     const active = [...document.querySelectorAll('.n-tabs .n-tabs-tab--active')].map(t => (t.innerText || '').trim());
@@ -186,7 +244,10 @@ const TABLE_PROBE = `(() => {
 
   // 3.1 直接手输 ?tab=partners 也必须回落,不能白屏
   await c.send('Page.navigate', { url: APP + '/system/games?tab=partners' });
-  await sleep(3200);
+  await waitFor(c, `(() => {
+    if (document.querySelector('.n-data-table-loading-wrapper')) return false;
+    return document.querySelectorAll('.n-data-table tbody tr').length > 0;
+  })()`, '游戏列表渲染出行', 25000);
   const badTab = await evalJs(c, `(() => {
     const active = [...document.querySelectorAll('.n-tabs .n-tabs-tab--active')].map(t => (t.innerText || '').trim());
     const rows = [...document.querySelectorAll('.n-data-table tbody tr')];

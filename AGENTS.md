@@ -1305,6 +1305,57 @@ CI 现在是 6 个 job:`backend` / `web` / `migrate` / `e2e-api`(7 个 PS 脚本
 写死的日期在 CI 空库上必然找不到。断言要写成**相对关系**(接口值 == 页面值、
 子集关系),或者先从接口把"有数据的那个样本"找出来再用。
 
+### 6.26 e2e-web 第二次 CI 失败:默认过滤态把表清空了(2026-12-15)
+
+run #7(commit `0163308`)还是红的,但**只有 `e2e-web` 一个 job 挂**,另外 5 个 job 全绿
+(`backend` / `web` / `migrate` / `e2e-api` / `contracts`)。
+⚠️ job 日志 API 要 admin 权限(403),**本机没有 gh CLI** → 只能用公开的 jobs API 看
+每个 job / 每个 step 的 conclusion,拿不到失败输出。定位靠**本地复现 CI 的数据条件**。
+
+**根因**:`verify-step5-fixes.js` 的「订单列表游戏代码列有值」断言挂掉。
+
+- `web/src/views/orders/List.vue:64` 的 `filter.attribution_status` **初值是
+  `'pending_attribution'`** → 订单列表默认只显示「待人工绑定」的订单
+- **本机** `crm_db` 里有 **18 笔** `pending_attribution`(2026-09-26 那批手工造的
+  `AUDIT-WH-*` / `WH-FINAL-*`,lead_id 为空)→ 默认过滤下表里有 18 行 → 脚本过
+- **CI 空库**里 `seed_p14` 把 55 笔订单**全部归属**(`auto_attributed`),
+  `pending_attribution` 一笔都没有 → 默认过滤下表**空** → 「每一行都有值」无从谈起
+
+**改法**
+
+- `verify-step5-fixes.js`:先点过滤栏的**「重置」**(`resetFilter()` 会清掉
+  `attribution_status` 并重新拉数),再按**全量订单**断言
+- 4 个浏览器脚本统一把**固定 sleep 改成轮询等待**(`waitFor(c, expr, what, timeout)`):
+  CI 上 Vite 是冷启动 + 共享 runner 会抖,固定 `sleep(3000)` 经常在渲染完成前就断言
+- CI 步骤加 `--no-sandbox --disable-dev-shm-usage`,并在跑脚本前**等 CDP 端口就绪**
+  (`curl http://127.0.0.1:9333/json/version`),冷启动时 Chrome 起得慢,早了会报
+  `no page target`
+- `verify-upload-auth-image.js` 的 `game_id: 3` 改成**动态取**(种子顺序会变,写死的 id
+  在不同库上不是同一个游戏)
+
+**两个坑**
+
+1. **等待条件不能用「行文本变了」** —— 重渲染时空格 / 省略号的细微差异会让它提前触发,
+   读到的是**还没刷新的旧表**。要等**最后一个 `/api/v1/orders` 请求不再带
+   `attribution_status=pending_attribution`** 且 `.n-data-table-loading-wrapper` 消失
+   (naive-ui 的 loading 遮罩在 `loading=false` 后才摘)才算数
+2. **首屏请求和重置请求会抢先后** —— 不等首屏落地就点「重置」,首屏那条(带过滤的)
+   响应后到会把重置结果盖回去 → 先等「loading 消失 + 有行或空态」再点
+
+**本地怎么复现 CI 的空库条件**(比猜快得多):
+
+```powershell
+docker exec crm-postgres psql -U crm -d postgres -c "CREATE DATABASE crm_ci;"
+# backend 目录下设环境变量(环境变量优先于 backend/.env):
+#   CRM_DATABASE_DBNAME=crm_ci  → go run ./cmd/migrate; go run ./cmd/seed; go run ./cmd/seed_p14
+# 再用同一个 exe 起一个指向 crm_ci 的后端(CRM_DATABASE_DBNAME=crm_ci),跑浏览器脚本
+```
+
+**顺带记一笔产品现状**(没改,只是记录):订单列表默认只看「待人工绑定」,
+正常业务里绝大多数订单都是自动归属 → 这个页面平时多半是空的。
+看板的「立即处理」链接 `/orders?attribution_status=pending_attribution` 也没被页面读取
+(`List.vue` 不解析 `route.query`),是**靠这个默认值**才生效的。
+
 ---
 
 ## 7. 踩过的坑(下次别再栽)

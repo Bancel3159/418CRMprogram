@@ -362,10 +362,16 @@ jobs:
           mkdir -p scripts/.shots
           CHROME="$(command -v google-chrome || command -v chromium || command -v chrome)"
           echo "chrome = $CHROME"
-          "$CHROME" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
+          "$CHROME" --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox \
+            --hide-scrollbars --no-first-run \
             --remote-debugging-port=9333 --user-data-dir=$PWD/scripts/.chrome-profile \
             --window-size=1600,900 http://127.0.0.1:5273/login > /tmp/chrome.log 2>&1 &
-          sleep 5
+          # 等 CDP 端口起来 —— 冷启动时 Chrome 要好几秒,早了脚本会报 "no page target"
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9333/json/version > /dev/null; then echo "cdp ready"; break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:9333/json/version > /dev/null || { echo "CDP 没起来"; cat /tmp/chrome.log; exit 1; }
           node scripts/verify-dashboard-order-stats.js http://127.0.0.1:9333 scripts/.shots
           node scripts/verify-view-date-filter.js http://127.0.0.1:9333 scripts/.shots
           node scripts/verify-step5-fixes.js http://127.0.0.1:9333 scripts/.shots

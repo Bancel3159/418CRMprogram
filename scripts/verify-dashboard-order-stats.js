@@ -52,6 +52,21 @@ function connect(wsUrl, onEvent) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// CI 上 Vite 是冷启动 + 共享 runner 会抖动,固定 sleep 容易在渲染完成前就断言 —— 轮询等条件成立
+async function waitFor(c, expr, what, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let ok = false;
+    try { ok = await evalJs(c, expr); } catch { ok = false; }
+    if (ok) return true;
+    if (Date.now() > deadline) {
+      console.log('  [TIMEOUT] 等不到:' + what);
+      return false;
+    }
+    await sleep(500);
+  }
+}
+
 async function evalJs(c, expression) {
   const r = await c.send('Runtime.evaluate', {
     expression,
@@ -104,6 +119,29 @@ function num(text) {
   return t === '' ? null : Number(t);
 }
 
+// 「切周期」这一轮算不算渲染完了:
+//   1) 发出了新的 /orders/stats 请求(URL 与上一次不同)
+//   2) 卡片上的「总流水」已经等于该请求的接口返回值
+// 只等 1) 不够 —— 请求发出到响应回来还有一截,那时读到的还是上一轮的数字。
+function statsSettled(prevUrl) {
+  return `(async () => {
+    const urls = performance.getEntriesByType('resource').map(e => e.name).filter(u => u.includes('/api/v1/orders/stats'));
+    const lastUrl = urls.length ? urls[urls.length - 1] : null;
+    if (!lastUrl || lastUrl === ${JSON.stringify(prevUrl)}) return false;
+    const cards = [...document.querySelectorAll('.mini-stat')].map(el => ({
+      label: ((el.querySelector('.mini-label') || {}).innerText || '').trim(),
+      value: ((el.querySelector('.mini-value') || {}).innerText || '').trim()
+    }));
+    const rev = cards.find(x => x.label === '总流水');
+    if (!rev) return false;
+    const h = { Authorization: 'Bearer ' + localStorage.getItem('access_token') };
+    const j = await (await fetch(lastUrl, { headers: h })).json();
+    if (!j || j.code !== 0 || !j.data || !j.data.overview) return false;
+    const p = String(rev.value).replace(/[^0-9.]/g, '');
+    return p !== '' && Number(p) === Number(j.data.overview.total_revenue.toFixed(2));
+  })()`;
+}
+
 (async () => {
   const list = await (await fetch(base + '/json/list')).json();
   const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
@@ -153,7 +191,11 @@ function num(text) {
 
   // ---------- 1. 默认周期(近 30 天) ----------
   await c.send('Page.navigate', { url: APP + '/dashboard' });
-  await sleep(3200);
+  await waitFor(c, `(() => {
+    const cards = document.querySelectorAll('.mini-stat').length;
+    const stats = performance.getEntriesByType('resource').filter(e => e.name.includes('/api/v1/orders/stats')).length;
+    return cards > 0 && stats > 0;
+  })()`, '看板订单卡片渲染出来', 25000);
   let card = await evalJs(c, READ_CARD);
   console.log('\n[1] 近 30 天卡片 =', JSON.stringify(card.cards));
   check(!!card.lastUrl, '页面请求了 /orders/stats');
@@ -192,7 +234,7 @@ function num(text) {
     return { ok: true };
   })()`);
   console.log('\n[2] 点近 90 天 =', JSON.stringify(clicked90));
-  await sleep(2600);
+  await waitFor(c, statsSettled(card.lastUrl), '切近 90 天后重新请求并刷新卡片', 25000);
   const card90 = await evalJs(c, READ_CARD);
   console.log('[2] 近 90 天卡片 =', JSON.stringify(card90.cards));
   check(!!card90.lastUrl && card90.lastUrl !== card.lastUrl, '切周期后重新请求了 /orders/stats');
@@ -220,7 +262,7 @@ function num(text) {
     return { ok: true };
   })()`);
   console.log('\n[3] 点近 7 天 =', JSON.stringify(clicked7));
-  await sleep(2600);
+  await waitFor(c, statsSettled(card90.lastUrl), '切近 7 天后重新请求并刷新卡片', 25000);
   const card7 = await evalJs(c, READ_CARD);
   console.log('[3] 近 7 天卡片 =', JSON.stringify(card7.cards));
   const api7 = await evalJs(c, `(async () => {

@@ -64,6 +64,21 @@ function connect(wsUrl, onEvent) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// CI 上 Vite 是冷启动 + 共享 runner 会抖动,固定 sleep 容易在渲染完成前就断言 —— 轮询等条件成立
+async function waitFor(c, expr, what, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let ok = false;
+    try { ok = await evalJs(c, expr); } catch { ok = false; }
+    if (ok) return true;
+    if (Date.now() > deadline) {
+      console.log('  [TIMEOUT] 等不到:' + what);
+      return false;
+    }
+    await sleep(500);
+  }
+}
+
 async function evalJs(c, expression) {
   const r = await c.send('Runtime.evaluate', {
     expression,
@@ -195,7 +210,7 @@ function check(cond, what) {
 
   // ---------- 2. 编排页:切到订单表 → 选临时视图 → 日期选择器回显 ----------
   await c.send('Page.navigate', { url: APP + '/system/config?tab=views' });
-  await sleep(2800);
+  await waitFor(c, `document.querySelectorAll('.toolbar .n-base-selection').length > 0`, '编排页工具栏渲染出来', 25000);
   const switched = await evalJs(c, `(async () => {
     const sel = document.querySelector('.toolbar .n-base-selection');
     if (!sel) return { ok: false, why: 'no table select' };
@@ -209,7 +224,8 @@ function check(cond, what) {
     return { ok: true };
   })()`);
   console.log('[2] 切到订单表 =', JSON.stringify(switched));
-  await sleep(1200);
+  // 等视图列表重新加载完(切实体后列表是异步换的,不等会挑不到刚建的临时视图)
+  await waitFor(c, `document.querySelectorAll('.view-item').length > 0`, '视图列表渲染出来', 25000);
 
   const pickedView = await evalJs(c, `(() => {
     const items = [...document.querySelectorAll('.view-item')];
@@ -219,7 +235,10 @@ function check(cond, what) {
     return { ok: true };
   })()`);
   console.log('[2] 选中临时视图 =', JSON.stringify(pickedView));
-  await sleep(2200);
+  await waitFor(c, `(() => {
+    const row = [...document.querySelectorAll('.rule-row')].find(r => r.querySelector('.n-date-picker'));
+    return !!row;
+  })()`, '编排页出现日期筛选行', 25000);
 
   const loaded = await evalJs(c, `(() => {
     const row = [...document.querySelectorAll('.rule-row')].find(r => r.querySelector('.n-date-picker'));
@@ -310,12 +329,18 @@ function check(cond, what) {
     const btn = [...document.querySelectorAll('.editor-header button')].find(b => (b.innerText || '').trim() === '保存');
     if (!btn) return { ok: false, why: 'no save btn' };
     btn.click();
-    await new Promise(r => setTimeout(r, 2200));
     const token = localStorage.getItem('access_token');
-    const r = await fetch('/api/v1/list-views/${viewId}', { headers: { Authorization: 'Bearer ' + token } });
-    const j = await r.json();
-    const f = (j.data && j.data.filters) || [];
-    return { ok: true, filters: f, valueType: f.length ? typeof f[0].value : null, toast: (document.body.innerText||'').includes('已保存') };
+    const target = ${JSON.stringify(PICK_DAY)};
+    // 保存是异步的 —— 轮询接口,等筛选值真的落库(固定 sleep 在慢机器上会读到旧值)
+    let filters = [];
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const r = await fetch('/api/v1/list-views/${viewId}', { headers: { Authorization: 'Bearer ' + token } });
+      const j = await r.json();
+      filters = (j.data && j.data.filters) || [];
+      if (filters.length === 1 && filters[0].value === target) break;
+    }
+    return { ok: true, filters, valueType: filters.length ? typeof filters[0].value : null, toast: (document.body.innerText||'').includes('已保存') };
   })()`);
   console.log('\n[4] 保存后接口返回 =', JSON.stringify(saved));
   check(saved.ok && saved.filters.length === 1, '保存后仍有 1 条筛选');

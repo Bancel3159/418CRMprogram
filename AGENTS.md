@@ -1356,6 +1356,9 @@ docker exec crm-postgres psql -U crm -d postgres -c "CREATE DATABASE crm_ci;"
 看板的「立即处理」链接 `/orders?attribution_status=pending_attribution` 也没被页面读取
 (`List.vue` 不解析 `route.query`),是**靠这个默认值**才生效的。
 
+**结果**:commit `2f3fe48` 的 run #8 —— **6 个 job 全绿**(`backend` / `web` / `migrate` /
+`e2e-api` / `e2e-web` / `contracts`),`e2e-web` 在硬门禁下**第一次通过**。
+
 ---
 
 ## 7. 踩过的坑(下次别再栽)

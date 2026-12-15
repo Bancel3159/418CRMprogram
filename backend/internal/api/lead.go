@@ -205,8 +205,8 @@ func (r *Router) leadGet(c *gin.Context) {
 		return
 	}
 
-	// 权限检查
-	if !r.canAccessLead(c, &lead) {
+	// 权限检查(读:对接池里的注册对维护部门也可见,见 scope.go 的 canViewLead)
+	if !r.canViewLead(c, &lead) {
 		response.Forbidden(c, "无权限查看该注册")
 		return
 	}

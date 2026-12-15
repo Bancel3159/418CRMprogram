@@ -57,7 +57,8 @@ const (
 // readPump 读取客户端消息
 func (c *Client) readPump() {
 	defer func() {
-		c.Hub.Unregister <- c
+		// ⚠️ 不能往 Hub.Unregister channel 发(那个 channel 满了会把本 goroutine 永久挂住)
+		c.Hub.UnregisterClient(c)
 		c.Conn.Close()
 	}()
 
@@ -119,6 +120,20 @@ func (c *Client) writePump() {
 			}
 		}
 	}
+}
+
+// Close 关闭发送队列(Hub 注销客户端时调用)
+//
+// 幂等:重复调用不会 panic(close 一个已关闭的 channel 会 panic)。
+// 与 SendJSON 共用同一把锁 → 不会出现「往已关闭的 channel 发送」的 panic。
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	close(c.Send)
 }
 
 // SendJSON 发送 JSON 消息

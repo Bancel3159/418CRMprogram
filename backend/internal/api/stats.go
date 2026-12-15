@@ -372,7 +372,9 @@ func (r *Router) statsTopStaff(c *gin.Context) {
 		Select("users.id AS user_id, users.real_name, users.username, users.role, departments.name AS dept_name, COUNT(DISTINCT leads.id) AS lead_count").
 		Joins("INNER JOIN users ON users.id = leads.creator_id").
 		Joins("LEFT JOIN departments ON departments.id = users.dept_id").
-		Where("leads.created_at BETWEEN ? AND ?", tr.Start, tr.End)
+		Where("leads.created_at BETWEEN ? AND ?", tr.Start, tr.End).
+		// ⚠️ raw JOIN 不会自动带软删条件 —— 离职同事还会占着排行
+		Where("users.deleted_at IS NULL")
 
 	if role != "" {
 		q = q.Where("users.role = ?", role)
@@ -439,6 +441,8 @@ func (r *Router) statsTopMaintainer(c *gin.Context) {
 			COUNT(leads.id) AS total_claimed`).
 		Joins("INNER JOIN users ON users.id = leads.claimed_by").
 		Joins("LEFT JOIN departments ON departments.id = users.dept_id").
+		// ⚠️ raw JOIN 不会自动带软删条件 —— 离职同事还会占着排行
+		Where("users.deleted_at IS NULL").
 		Where("users.role IN ?", []model.Role{model.RoleBStaff, model.RoleBLead, model.RoleBManager})
 
 	// 排行只列可见范围内的用户:避免把范围外同事的姓名 + 业绩暴露出去

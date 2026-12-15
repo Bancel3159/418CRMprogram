@@ -39,6 +39,17 @@ func (r Role) IsLead() bool {
 	return r.IsManager() || r == RoleALead || r == RoleBLead
 }
 
+// IsFollow 是否维护部门角色（B 部：主管 / 组长 / 员工）
+//
+// admin 不算 —— admin 哪儿都能看，用 admin 判断会掩盖范围问题。
+func (r Role) IsFollow() bool {
+	switch r {
+	case RoleBManager, RoleBLead, RoleBStaff:
+		return true
+	}
+	return false
+}
+
 // DeptType 部门类型（A/B/组）
 func (r Role) DeptType() DeptType {
 	switch r {

@@ -124,6 +124,32 @@ func (r *Router) canAccessLead(c *gin.Context, lead *model.Lead) bool {
 	return false
 }
 
+// canViewLead 能不能看这条注册的详情
+//
+// 规则 = canAccessLead(自己创建 / 自己认领 / 范围内)
+//      + 对接池里的注册(待认领)对维护部门可见 ——
+//        他们靠这个池子接活:不认领之前也得能看详情,
+//        否则 follow 端对接池的「查看详情」就是个 403 死按钮。
+//
+// ⚠️ 这条例外只放宽**读**;写操作(标记付费 / 标记流失 / 释放 / 编辑)仍然走
+// canAccessLead —— 池子里的注册没认领之前不能被别人改。
+func (r *Router) canViewLead(c *gin.Context, lead *model.Lead) bool {
+	if r.canAccessLead(c, lead) {
+		return true
+	}
+	if lead == nil {
+		return false
+	}
+	role := middleware.GetCurrentRole(c)
+	if role == model.RoleAdmin {
+		return true
+	}
+	if role.IsFollow() && lead.Status == model.LeadStatusPending && lead.ClaimedBy == nil {
+		return true
+	}
+	return false
+}
+
 // visibleLeadScope 返回"可见 lead"的查询条件(用于给 orders 等派生表加范围)
 //
 // 第二个返回值 false 表示不限制(admin)

@@ -269,9 +269,16 @@ try {
   $games = Invoke-Api -Method 'GET' -Path '/games?page_size=100' -Token $adminToken
   if ($games.Status -ne 200 -or @($games.Body.data.list).Count -eq 0) { throw '拉取游戏列表失败或没有游戏' }
   $gameId = [int]@($games.Body.data.list)[0].id
-  # B 部角色 id 直接查 DB:排行榜的 JOIN 不走 GORM 软删过滤,软删的 B 部员工也会被算进去
+  # B 部角色 id 直接查 DB:排行榜的 JOIN 不走 GORM 软删过滤
   $bRoleIds = @((Invoke-Psql "SELECT string_agg(id::text, ',') FROM users WHERE role IN ('b_staff','b_lead','b_manager')") -split ',' | Where-Object { $_ } | ForEach-Object { [int]$_ })
-  Write-Host ("  users={0} leads={1} orders={2} game_id={3}" -f $users.Count, $allLeads.Count, $allOrders.Count, $gameId)
+  # 软删用户:排行接口已补 users.deleted_at IS NULL(见 stats.go),
+  # 离职同事既不占榜,也不该把他名下创建的 / 认领的 lead 算进合计
+  $softUserIds = @()
+  $softRows = Invoke-Psql "SELECT id::text FROM users WHERE deleted_at IS NOT NULL"
+  if ($softRows) {
+    $softUserIds = @($softRows -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { [int]$_.Trim() })
+  }
+  Write-Host ("  users={0} leads={1} orders={2} game_id={3} 软删用户={4}" -f $users.Count, $allLeads.Count, $allOrders.Count, $gameId, $softUserIds.Count)
 
   # ---------------------------------------------------------------- 3. 看板范围
 
@@ -290,11 +297,16 @@ try {
     $expPending = @($expected | Where-Object { $_.status -eq 'pending' }).Count
     $expClaimed = @($expected | Where-Object { $_.status -eq 'claimed' }).Count
     $expArchived = @($expected | Where-Object { $_.status -eq 'archived' }).Count
-    # 排行榜只列可见范围内的用户:lead 在范围内不代表 creator / claimer 在范围内
-    $expStaff = @($expected | Where-Object { $null -eq $ids -or $ids -contains [int]$_.creator_id }).Count
+    # 排行榜只列可见范围内、且**存活**的用户:lead 在范围内不代表 creator / claimer 在范围内,
+    # 而离职同事(users.deleted_at IS NOT NULL)不占榜,名下 lead 也不计入合计
+    $expStaff = @($expected | Where-Object {
+        ($null -eq $ids -or $ids -contains [int]$_.creator_id) -and
+        $softUserIds -notcontains [int]$_.creator_id
+      }).Count
     $expMaintainer = @($expected | Where-Object {
         $null -ne $_.claimed_by -and $bRoleIds -contains [int]$_.claimed_by -and
-        ($null -eq $ids -or $ids -contains [int]$_.claimed_by)
+        ($null -eq $ids -or $ids -contains [int]$_.claimed_by) -and
+        $softUserIds -notcontains [int]$_.claimed_by
       }).Count
     Write-Host ("--- {0}({1}) 预期可见注册 {2} ---" -f $name, $user.role, $expAll)
 
@@ -336,7 +348,8 @@ try {
     $ts = Invoke-Api -Method 'GET' -Path "/stats/top-staff?$range&limit=100" -Token $t
     Assert-Status $ts 200 "$name /stats/top-staff"
     $tsRows = @($ts.Body.data)
-    Assert-Eq (Sum-Field $tsRows 'lead_count') $expStaff "$name top-staff 合计(仅范围内创建人)"
+    Assert-Eq (Sum-Field $tsRows 'lead_count') $expStaff "$name top-staff 合计(仅范围内 + 存活的创建人)"
+    Assert-Eq @($tsRows | Where-Object { $softUserIds -contains [int]$_.user_id }).Count 0 "$name top-staff 不含软删用户"
     if ($null -ne $ids) {
       Assert-Eq @($tsRows | Where-Object { -not ($ids -contains [int]$_.user_id) }).Count 0 "$name top-staff 不含范围外用户"
     }
@@ -345,6 +358,7 @@ try {
     Assert-Status $tm 200 "$name /stats/top-maintainer"
     $tmRows = @($tm.Body.data)
     Assert-Eq (Sum-Field $tmRows 'total_claimed') $expMaintainer "$name top-maintainer 合计"
+    Assert-Eq @($tmRows | Where-Object { $softUserIds -contains [int]$_.user_id }).Count 0 "$name top-maintainer 不含软删用户"
     if ($null -ne $ids) {
       Assert-Eq @($tmRows | Where-Object { -not ($ids -contains [int]$_.user_id) }).Count 0 "$name top-maintainer 不含范围外用户"
     }

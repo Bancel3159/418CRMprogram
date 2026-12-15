@@ -4,7 +4,7 @@ name: CI
 #   1. 后端 vet + build + test
 #   2. web 类型检查 + 构建
 #   3. 迁移在空库上跑通
-#   4. 端到端验证(接口层):5 个 PowerShell 验证脚本(374 项断言)
+#   4. 端到端验证(接口层):6 个 PowerShell 验证脚本(414 项断言)
 #   5. 端到端验证(浏览器层):4 个 headless Chrome 脚本
 #
 # ⚠️ 第 4 步是硬门禁;第 5 步依赖 Chrome 环境,偶发不稳,先 continue-on-error(失败可见但不挡 PR)
@@ -36,7 +36,7 @@ jobs:
       - name: go build
         run: go build ./...
 
-      # 目前还没有单元测试 —— 这一步先占位,以后有测试会自动跑起来
+      # 单测:目前只有 WS Hub 一个包(慢客户端死锁 / 广播送达 / 断开清理)
       - name: go test
         run: go test ./...
 
@@ -217,7 +217,11 @@ jobs:
           done
           echo "backend 没起来"; cat /tmp/server.log; exit 1
 
-      # 5 个验证脚本:范围校验 / 导入守卫 / 首单+时区 / 统计口径 / 安全四项
+      # 6 个验证脚本:范围校验 / 导入守卫 / 首单+时区 / 统计口径 / 安全四项 / 批次B 四项
+      #
+      # ⚠️ 桌面端的 401 跳转验证(scripts/verify-desktop-auth-redirect.js)不在 CI 里 ——
+      #    它要跑 Tauri WebView(Windows + cargo + WEBVIEW2 CDP),CI 是 ubuntu 跑不了;
+      #    逻辑部分由 go test ./internal/ws/ 与本 job 的脚本覆盖。
       - name: 跑端到端验证脚本
         run: |
           pwsh ./scripts/verify-scope-guards.ps1
@@ -225,6 +229,7 @@ jobs:
           pwsh ./scripts/verify-order-import-fixes.ps1
           pwsh ./scripts/verify-order-stats-filter.ps1
           pwsh ./scripts/verify-security-fixes.ps1
+          pwsh ./scripts/verify-batch-b-fixes.ps1
 
   e2e-web:
     name: 端到端验证(浏览器层)

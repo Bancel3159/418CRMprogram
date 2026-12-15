@@ -1103,7 +1103,7 @@ deleteView(id)      // DELETE /list-views/:id
 
 | 脚本 | 覆盖 | 断言数 |
 |------|------|--------|
-| `scripts/verify-scope-guards.ps1` | 范围校验(订单 / 付费 / 流失 / 统计) | 228 |
+| `scripts/verify-scope-guards.ps1` | 范围校验(订单 / 付费 / 流失 / 统计) | 242 |
 | `scripts/verify-order-import-fixes.ps1` | 首单标记 / 时区 / 视图日期单位 / 视图筛选不 500 | 41 |
 | `scripts/verify-view-date-filter.js` | 视图编排页日期条件的回显与保存(headless Chrome) | 9 |
 | `scripts/verify-step5-fixes.js` | 游戏代码列 / 视图切换器 / 旧链接白屏 | 12 |
@@ -1111,13 +1111,14 @@ deleteView(id)      // DELETE /list-views/:id
 
 ### 6.20.8 还没修的(报告里列了但不在 7 步内)
 
-- `top-staff` / `top-maintainer` 的 raw JOIN 不过滤软删用户
-- 对接池列表 B 员工能看见待认领注册,但 `GET /leads/:id` 对范围外注册返回 403
-  (`desktop-follow/src/views/Pool.vue` 的「查看详情」是死按钮)
-- WS Hub 死锁、webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权、
-  桌面端 401 跳转与上传地址、无 CSP、文档漂移、验证脚本假绿、`dev-stop.ps1` 旧端口
-  —— ⚠️ 上面这条里的 **webhook 负数金额 / 登录限流 / CORS 反射 / `/uploads` 无鉴权**
-  已在 6.22 修掉,剩下的还没动
+- ~~`top-staff` / `top-maintainer` 的 raw JOIN 不过滤软删用户~~ → **6.23 已修**
+- ~~对接池列表 B 员工能看见待认领注册,但 `GET /leads/:id` 对范围外注册返回 403
+  (`desktop-follow/src/views/Pool.vue` 的「查看详情」是死按钮)~~ → **6.23 已修**(只放宽读,写仍 403)
+- ~~WS Hub 死锁~~ → **6.23 已修**
+- ~~桌面端 401 跳转白屏~~ → **6.23 已修**
+- webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权
+  —— ⚠️ **已在 6.22 修掉**
+- 还剩没动的:上传地址(带域名/重试)、无 CSP、文档漂移、验证脚本假绿、`dev-stop.ps1` 旧端口
 
 ### 6.22 安全 4 项 + 验证接进 CI(2026-12-14)
 
@@ -1197,6 +1198,45 @@ deleteView(id)      // DELETE /list-views/:id
 |------|------|--------|
 | `scripts/verify-order-stats-filter.ps1` | 统计口径(总览 / 付费人数 / 分账 / 趋势 / 待绑定 / 范围),期望值现场查库算 | 56 |
 | `scripts/verify-dashboard-order-stats.js` | 看板卡片实际渲染(headless Chrome,切周期看数字变不变) | 17 |
+
+### 6.23 批次 B:显示正确性 + 稳定性 4 项(2026-12-15)
+
+**修之前的毛病**
+
+| 项 | 位置 | 毛病 |
+|----|------|------|
+| 排行榜不过滤软删用户 | `internal/api/stats.go` 的 `statsTopStaff` / `statsTopMaintainer` | raw `JOIN users` 起手 + `Select` 指定列 —— GORM 的软删条件 `deleted_at IS NULL` **只作用于 Model 指定的表**,JOIN 进来的 `users` 不过滤 → 离职同事还占着榜,连他名下创建的 lead 也算进「注册排行」合计 |
+| 对接池「查看详情」403 | `internal/api/lead.go` 的 `leadGet` | 池子列表 `GET /leads/pool` 对 B 部全员开放,但点进详情走 `canAccessLead` → 待认领注册的 creator 是 A 部 → B 部看不到 → follow 端 Pool.vue 的「查看详情」是 403 死按钮 |
+| WS Hub 死锁 | `internal/ws/hub.go` | 注册 / 注销走 `h.Register` / `h.Unregister` channel,而 `Run()` 的广播分支给慢客户端发消息失败时又往 `h.Unregister` 送 —— **自己给自己发自己独占读的 channel** → Run 卡死 → 之后没有任何客户端能注册、广播全部停摆;`readPump` 的 defer 也往同一个 channel 送,满了就把那个 goroutine 永久挂住 |
+| 桌面端 401 白屏 | `desktop-follow/src/api/modules.ts` / `desktop-lead/src/api/modules.ts` 的 401 拦截器 | `window.location.href = '/login'` 在**打包版**(origin = `tauri://localhost` / `http://tauri.localhost`)会**离开应用**去访问一个不存在的地址 → 白屏;dev 版因为 Vite 有 history fallback 看不出问题 |
+
+**改法**
+
+- **排行榜**:`statsTopStaff` / `statsTopMaintainer` 的 raw JOIN 补 `users.deleted_at IS NULL`
+- **对接池**:新增 `Router.canViewLead()` = `canAccessLead` **或**(follow 角色 且 `status == pending` 且 `claimed_by IS NULL`)
+  - ⚠️ **只放宽读** —— 写操作(标记付费 / 标记流失 / 写跟进)仍走 `canAccessLead`,
+    池子里的注册没认领之前谁都不能改(否则会破坏 verify-scope-guards.ps1 的越权断言)
+  - `model.Role.IsFollow()` = b_manager / b_lead / b_staff(admin 不算:admin 另走一路,用 admin 判断会掩盖范围问题)
+- **WS Hub**:
+  - 注册 / 注销改成直接加锁(`RegisterClient` / `UnregisterClient`),不再绕 channel
+  - 广播分支把慢客户端**收集起来,出了 RLock 再注销**(RWMutex 不可重入,拿着 RLock 去要 Lock 会死锁)
+  - 新增 `enqueue()`:广播入队带 100ms 超时,队列满就丢消息,**绝不把调用方**(比如 webhook 的 HTTP 响应)拖住
+  - `Client.Close()` 幂等关发送队列,与 `SendJSON` 共用同一把锁 → 不会出现「往已关闭的 channel 发送」panic
+  - `readPump` 的 defer 改调 `UnregisterClient`
+- **桌面端 401**:新增 `src/utils/authRedirect.ts`(`setAuthRedirect()` / `goLogin()`),
+  `main.ts` 里注册 `router.replace('/login')`;**打包版不能用 `location.href`**(会离开应用)
+
+**验证**
+
+| 脚本 | 覆盖 | 断言数 |
+|------|------|--------|
+| `backend/internal/ws/hub_test.go` | 慢客户端不死锁 / 广播送达 / 注册注销幂等 / 队列满不拖调用方 / 断开后清理(`go test ./internal/ws/`) | 5 |
+| `scripts/verify-batch-b-fixes.ps1` | 排行榜过滤软删 + 与 DB 独立对账 / 对接池读放宽 + 写不放宽 / WS 认领广播端到端 | 26 |
+| `scripts/verify-desktop-auth-redirect.js` | 打包版语义下 401 → 登录页(不是白屏)+ 旧写法对照 | 9 × 2 端 |
+| `scripts/static-server.js` | 复现打包版资源语义:**无 history fallback** + `/api` 同源代理 | — |
+
+> ⚠️ `verify-scope-guards.ps1` 的排行榜期望值同步改了:排行合计现在**排除软删用户名下创建 / 认领的 lead**
+> (admin 口径 top-staff 39 → 33、top-maintainer 28 → 27),并新增「不含软删用户」断言。
 
 ---
 
@@ -1643,6 +1683,43 @@ PG 直接报 `column reference "status" is ambiguous`,趋势整条查不出来�
 
 **顺带**:带条件的查询不要复用同一条(后面链的 `Select` / `Group` 会弄脏前面的),
 要几条聚合就抽个基座函数、每条各取一次。
+
+### 7.30 Tauri 打包版不能用 `location.href` 跳路由(2026-12-15)
+
+**现象**:桌面端打包后,任何接口返回 401 → 拦截器 `window.location.href = '/login'`
+→ 页面变成**白屏**(不是跳到登录页)。
+
+**原因**:打包版前端资源走 Tauri 内置协议(`tauri://localhost` / Windows 上是
+`http://tauri.localhost`),`location.href = '/login'` 是**真实网络导航**,
+去访问一个内置协议里不存在的路径 → 拿不到 index.html → 白屏。
+Vue Router 的 `router.replace('/login')` 走的是 `history.pushState`,
+只改地址栏不重新加载 → 正常。
+
+**⚠️ dev 版测不出来**:debug 版 Tauri exe 连的是 Vite dev server,而 Vite 有
+history fallback(任何路径都返回 index.html)→ 旧写法在 dev 下看着好好的。
+
+**怎么在本地复现打包版语义**(本轮验证用的办法):
+
+1. `scripts/static-server.js` —— 一个**故意没有 history fallback** 的静态服务器
+   (`/` → index.html,`/login` → 404),另外把 `/api` 转发到后端保持同源
+2. 临时把 `src-tauri/tauri.conf.json` 的 `devUrl` 指向它
+3. `cargo build`(`devUrl` 是编译期烧进 exe 的,见 7.1)
+4. 启动 exe(带 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+   才能用 CDP 驱动 Tauri 的 WebView),用 `scripts/verify-desktop-auth-redirect.js` 验证
+5. **验证完把 `devUrl` 改回去并重新 `cargo build`**
+
+### 7.31 Go 的 channel 当锁用 = 自死锁(2026-12-15)
+
+WS Hub 原来的注册 / 注销走 channel,而广播分支给慢客户端发消息失败时又往
+`h.Unregister` 送 —— 那个 channel 只有一个消费者(`Run()` 自己),
+**自己给自己发自己独占读的 channel** → `Run()` 卡死 → 之后没有任何客户端能注册。
+
+**教训**:「用 channel 做控制流」时,发送方和接收方不能是同一条执行路径;
+更稳的做法是**直接加锁**做注册 / 注销,channel 只用来传消息(单向、可丢弃)。
+同理,广播入队要带超时 —— 队列满时宁可丢消息,也不能把调用方(webhook 的 HTTP 响应)拖住。
+
+**顺带**:`RWMutex` 不可重入 —— 拿着 `RLock` 去要 `Lock` 必然死锁。
+「收集慢客户端 → 出锁 → 注销」不能写成「持锁注销」。
 
 ---
 

@@ -158,7 +158,8 @@ for (const f of [
   'scripts/verify-desktop-auth-redirect.js',
   'scripts/static-server.js',
   'scripts/verify-window-controls.ps1',
-  'scripts/verify-desktop-csp.js'
+  'scripts/verify-desktop-csp.js',
+  'scripts/csp-probe.js'
 ]) {
   check(fs.existsSync(path.join(root, f)), `${f} 还在(本地 Windows 跑完整 Tauri E2E 用)`);
 }

@@ -386,7 +386,7 @@ jobs:
         run: pwsh ./scripts/cleanup-test-data.ps1
 
   contracts:
-    name: 桌面端静态契约(401 跳转 + 端口一致)
+    name: 桌面端静态契约(401 跳转 + 端口一致 + CSP)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -395,9 +395,11 @@ jobs:
         with:
           node-version: 22
 
-      # 两条「改了不会有人发现」的约定:
+      # 三条「改了不会有人发现」的约定:
       #   1. 401 必须走 Vue Router —— 打包版 location.href='/login' 会白屏
       #   2. dev-start / dev-stop 的端口必须和 vite.config.ts / tauri.conf.json 对得上
       #      (2026-10-13 迁端口 5173→5273 时,三个 dev-stop 全漏改了,一直没人发现)
+      #   3. 两端 tauri.conf.json 的 Tauri CSP 必须开着、关键指令不能被改坏
+      #      (CSP 是编译期烧进 exe 的,配错了不报错、只会悄悄把界面样式弄没)
       - name: 静态契约检查
         run: node scripts/verify-desktop-contracts.js

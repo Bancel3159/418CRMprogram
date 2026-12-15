@@ -21,6 +21,11 @@
 //    不走 tauri:// 协议(Tauri 的 PROXY_DEV_SERVER 只在 mobile 生效),
 //    所以 dev 里页面里查不到 CSP —— 这是预期行为,不是 bug。
 //    要验生产策略,得让应用走 tauri:// 协议(去掉 devUrl 重新 build),见 AGENTS.md 6.28。
+//
+// 完整复现步骤(见 scripts/csp-probe.js 头部注释):
+//   copy scripts\csp-probe.js desktop-lead\dist\__csp_probe__.js
+//   # 去掉 tauri.conf.json 的 build.devUrl -> cargo build -> 起 app -> 跑本脚本 --strict
+//   # 验完把 devUrl 加回去 -> cargo build -> 重建 dist(去掉 __csp_probe__.js)
 const fs = require('fs');
 const path = require('path');
 

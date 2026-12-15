@@ -4,10 +4,12 @@ name: CI
 #   1. 后端 vet + build + test
 #   2. web 类型检查 + 构建
 #   3. 迁移在空库上跑通
-#   4. 端到端验证(接口层):6 个 PowerShell 验证脚本(414 项断言)
+#   4. 端到端验证(接口层):7 个 PowerShell 验证脚本(448 项断言)
 #   5. 端到端验证(浏览器层):4 个 headless Chrome 脚本
+#   6. 桌面端静态契约:401 跳转约定 + 各端端口一致性
 #
-# ⚠️ 第 4 步是硬门禁;第 5 步依赖 Chrome 环境,偶发不稳,先 continue-on-error(失败可见但不挡 PR)
+# ⚠️ 第 4 步和第 6 步是硬门禁;第 5 步依赖 Chrome 环境,也已转硬门禁
+#    (2026-12-15 转正 —— 浏览器脚本的断言都是相对关系,不该再挡着不管)
 on:
   push:
     branches: [main]
@@ -217,11 +219,12 @@ jobs:
           done
           echo "backend 没起来"; cat /tmp/server.log; exit 1
 
-      # 6 个验证脚本:范围校验 / 导入守卫 / 首单+时区 / 统计口径 / 安全四项 / 批次B 四项
+      # 7 个验证脚本:范围校验 / 导入守卫 / 首单+时区 / 统计口径 / 安全四项 /
+      #             批次B 四项 / 玩家上传导入
       #
-      # ⚠️ 桌面端的 401 跳转验证(scripts/verify-desktop-auth-redirect.js)不在 CI 里 ——
-      #    它要跑 Tauri WebView(Windows + cargo + WEBVIEW2 CDP),CI 是 ubuntu 跑不了;
-      #    逻辑部分由 go test ./internal/ws/ 与本 job 的脚本覆盖。
+      # ⚠️ 桌面端的 401 跳转**完整端到端**验证(scripts/verify-desktop-auth-redirect.js)
+      #    不在 CI 里 —— 它要跑 Tauri WebView(Windows + cargo + WEBVIEW2 CDP),
+      #    CI 是 ubuntu 跑不了;CI 里改用 contracts job 的静态断言兜底。
       - name: 跑端到端验证脚本
         run: |
           pwsh ./scripts/verify-scope-guards.ps1
@@ -230,12 +233,19 @@ jobs:
           pwsh ./scripts/verify-order-stats-filter.ps1
           pwsh ./scripts/verify-security-fixes.ps1
           pwsh ./scripts/verify-batch-b-fixes.ps1
+          pwsh ./scripts/verify-player-import.ps1
+
+      # 收尾:验证脚本删临时数据走 API(软删),行还躺在表里 —— 硬删掉,
+      # 否则跑几轮 CI 就在库里堆一堆垃圾行(见 AGENTS.md 7.11)
+      - name: 清理验证残留
+        run: pwsh ./scripts/cleanup-test-data.ps1
 
   e2e-web:
     name: 端到端验证(浏览器层)
     runs-on: ubuntu-latest
-    # 浏览器层依赖 Chrome 环境,偶发不稳 —— 先不挡 PR(失败会在页面上显示)
-    continue-on-error: true
+    # ⚠️ 2026-12-15 从 continue-on-error 转成硬门禁:
+    #    浏览器脚本的断言都是「相对关系」(切周期数字变不变、视图筛选条数对不对),
+    #    本地连跑多次都稳 —— 不该再挂着「失败可见但不挡 PR」。
     services:
       postgres:
         image: postgres:16
@@ -360,3 +370,24 @@ jobs:
           node scripts/verify-view-date-filter.js http://127.0.0.1:9333 scripts/.shots
           node scripts/verify-step5-fixes.js http://127.0.0.1:9333 scripts/.shots
           node scripts/verify-upload-auth-image.js http://127.0.0.1:9333 scripts/.shots
+
+      # 浏览器脚本删临时视图 / 注册走 API(软删)—— 硬删掉,别在库里堆垃圾行
+      - name: 清理验证残留
+        run: pwsh ./scripts/cleanup-test-data.ps1
+
+  contracts:
+    name: 桌面端静态契约(401 跳转 + 端口一致)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # 两条「改了不会有人发现」的约定:
+      #   1. 401 必须走 Vue Router —— 打包版 location.href='/login' 会白屏
+      #   2. dev-start / dev-stop 的端口必须和 vite.config.ts / tauri.conf.json 对得上
+      #      (2026-10-13 迁端口 5173→5273 时,三个 dev-stop 全漏改了,一直没人发现)
+      - name: 静态契约检查
+        run: node scripts/verify-desktop-contracts.js

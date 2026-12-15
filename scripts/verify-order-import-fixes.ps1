@@ -363,6 +363,10 @@ finally {
   try {
     Invoke-Psql "DELETE FROM orders WHERE player_id = '$player'" | Out-Null
     Invoke-Psql "DELETE FROM leads WHERE player_id = '$player'" | Out-Null
+    # 模板 / 视图上面走的是 API DELETE —— 那是**软删**,行还躺在表里。
+    # 这里按名字硬删,别让测试垃圾一行行堆积(见 AGENTS.md 7.11)
+    Invoke-Psql "DELETE FROM upload_templates WHERE id = $templateId" | Out-Null
+    Invoke-Psql "DELETE FROM list_views WHERE id IN ($viewId, $viewId2)" | Out-Null
     $left = [int](Invoke-Psql "SELECT (SELECT count(*) FROM orders WHERE player_id = '$player') + (SELECT count(*) FROM leads WHERE player_id = '$player')")
     Write-Host ("  已清理临时订单与注册,残留 {0} 行" -f $left)
   } catch {

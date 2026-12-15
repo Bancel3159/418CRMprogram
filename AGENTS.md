@@ -1118,7 +1118,9 @@ deleteView(id)      // DELETE /list-views/:id
 - ~~桌面端 401 跳转白屏~~ → **6.23 已修**
 - webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权
   —— ⚠️ **已在 6.22 修掉**
-- 还剩没动的:上传地址(带域名/重试)、无 CSP、文档漂移、验证脚本假绿、`dev-stop.ps1` 旧端口
+- 还剩没动的:上传地址(带域名/重试)、无 CSP、文档漂移
+- ~~验证脚本假绿~~ → **6.24 已修**(`verify-player-import.ps1` 改成断言式)
+- ~~`dev-stop.ps1` 旧端口~~ → **6.24 已修**(三个 dev-stop 的端口都是 2026-10-13 迁端口时漏改的)
 
 ### 6.22 安全 4 项 + 验证接进 CI(2026-12-14)
 
@@ -1237,6 +1239,42 @@ deleteView(id)      // DELETE /list-views/:id
 
 > ⚠️ `verify-scope-guards.ps1` 的排行榜期望值同步改了:排行合计现在**排除软删用户名下创建 / 认领的 lead**
 > (admin 口径 top-staff 39 → 33、top-maintainer 28 → 27),并新增「不含软删用户」断言。
+
+### 6.24 CI 可信度 + 端口一致性(2026-12-15)
+
+**修之前的毛病**
+
+| 项 | 位置 | 毛病 |
+|----|------|------|
+| dev-stop 端口全是旧值 | `web/scripts/dev-stop.ps1`、`desktop-lead/scripts/dev-stop.ps1`、`desktop-follow/scripts/dev-stop.ps1` | 2026-10-13 把 Vite 从 5173/5174/5175 迁到 5273/5274/5275 时**只改了 dev-start,三个 dev-stop 全漏改** → dev-stop 只杀得掉 Tauri exe,Vite 留在端口上;`.SYNOPSIS` 注释也还写着旧端口 |
+| 验证脚本假绿 | `scripts/verify-player-import.ps1` | 只 `Write-Output` 打印,**没有断言、没有退出码** —— 跑挂了也返回 0;还用了 `curl.exe`(Linux 上没有)和硬编码的 `docker exec crm-postgres psql`(CI 直连模式跑不了) |
+| dev-start 末尾长驻循环 | `web/scripts/dev-start.ps1` | 末尾 `while ($true) { Start-Sleep 60 }` → **脚本永远不退出**;在同一条命令里串着调多个 dev-start 时整条命令挂死,直到超时被强杀,**连带把后面启动的服务一起带走**(2026-12-15 踩过,一次就把 web + 两个桌面端全带走) |
+| 浏览器层是软门禁 | `.github/workflows/ci.yml` 的 `e2e-web` | `continue-on-error: true` —— 浏览器脚本挂了不挡 PR,CI 长期挂着「失败可见但不拦人」的状态 |
+| 测试垃圾行堆积 | 验证脚本的清理逻辑 | 删临时模板 / 视图走 API DELETE,那是**软删** → 行还躺在表里(本机跑几轮后 upload_templates 软删 17 行、list_views 软删 24 行) |
+
+**改法**
+
+- **dev-stop 端口**:三个脚本改成 5273 / 5274 / 5275,注释里写明「2026-10-13 漏改」的原因
+- **web dev-start**:去掉末尾长驻循环,统一成「验证完成就 exit 0」(与其余三端一致,见 7.1.2)
+- **`verify-player-import.ps1` 重写**:断言式(34 项)+ 失败 exit 1;上传走 `HttpClient` multipart(不用 curl.exe),
+  DB 走 `lib/db.ps1`(本机 docker / CI 直连双模式);游戏 id 动态查(不写死);清理改成硬删
+- **`scripts/cleanup-test-data.ps1`(新)**:按测试前缀硬删残留(模板 FC-/UI%、视图 FC-/ZZ日期验证-/PROBE-、
+  注册 FC-TEST-/UI-CHECK-/UIVRFY-/UPLIMG-、订单 FC-TEST-/SCOPE-/SEC-),CI 两个 job 收尾各跑一次
+- **`scripts/verify-desktop-contracts.js`(新,CI 硬门禁)**:静态契约检查 53 项 ——
+  401 分支不许出现 `window.location`、两端 `authRedirect.ts` / `main.ts` 的约定、
+  各端 dev-start / dev-stop 端口与 `vite.config.ts` / `tauri.conf.json` 对得上、dev-start 末尾不许有长驻循环
+- **CI**:`e2e-web` 从软门禁转硬门禁;新增 `contracts` job(几秒级,不需要数据库)
+
+**验证**
+
+| 脚本 | 覆盖 | 断言数 |
+|------|------|--------|
+| `scripts/verify-player-import.ps1` | 玩家上传模板 + 导入(预览 / 入库 / 幂等 / 列表 / DB 直查 / entity 隔离) | 34 |
+| `scripts/verify-desktop-contracts.js` | 401 跳转约定 + 各端端口一致性 + 无长驻循环 | 53 |
+| `scripts/cleanup-test-data.ps1` | 硬删验证残留(不是断言脚本,是收尾工具) | — |
+
+CI 现在是 6 个 job:`backend` / `web` / `migrate` / `e2e-api`(7 个 PS 脚本,448 项断言)/
+`e2e-web`(4 个浏览器脚本,硬门禁)/ `contracts`(53 项静态断言)。
 
 ---
 
@@ -1720,6 +1758,30 @@ WS Hub 原来的注册 / 注销走 channel,而广播分支给慢客户端发消�
 
 **顺带**:`RWMutex` 不可重入 —— 拿着 `RLock` 去要 `Lock` 必然死锁。
 「收集慢客户端 → 出锁 → 注销」不能写成「持锁注销」。
+
+### 7.32 dev-start 脚本末尾不要留长驻循环(2026-12-15)
+
+`web/scripts/dev-start.ps1` 末尾原来有一段:
+```powershell
+try {
+  while ($true) { Start-Sleep -Seconds 60 }
+}
+finally { Write-Host "Watcher ended..." }
+```
+看着像「让终端保持打开,Ctrl+C 才停」,实际有三个害处:
+
+1. **串着调多个 dev-start 会全死** —— 一条命令里 `& a.ps1; & b.ps1; & c.ps1`,
+   第一个不退出 → 整条命令挂死 → 平台超时把它连同子进程一起强杀 →
+   **后面启动的服务全没了**(2026-12-15 踩过:一次把 web + 两个桌面端全带走,
+   浏览器脚本接着全报 `Failed to fetch`)
+2. 超时机制会把它当成「还没干完的活」反复拉起,制造僵尸进程
+3. 跟 7.1.2 的约定直接冲突(脚本验证完成就 exit 0,子进程靠 `Start-Process` 脱离)
+
+**正确写法**:验证完成就 `exit 0`。现在四个 dev-start 的风格统一了,
+`scripts/verify-desktop-contracts.js` 会断言「末尾不许有 `while ($true)`」。
+
+**顺带**:多个 dev-start 要**分次调用**,别串在同一条命令里 —— 前一个还没确认退出就调下一个,
+出了问题很难定位是哪个。
 
 ---
 

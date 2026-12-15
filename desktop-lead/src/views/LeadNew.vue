@@ -226,6 +226,7 @@ import {
   NDatePicker, useMessage, type FormRules, type UploadFileInfo
 } from 'naive-ui'
 import { gameApi, dictApi, leadApi, uploadApi, extensionFieldApi } from '@/api/modules'
+import { fetchAuthedBlobUrl, revokeBlobUrl } from '@/utils/authedFile'
 
 const message = useMessage()
 
@@ -304,6 +305,19 @@ function handleUploadFinish({ file, event }: any) {
     file.url = resp.data.files[0].url
     file.path = resp.data.files[0].path
     uploadedPaths.value.push(resp.data.files[0].path)
+    // 预览图要用**带 token 的 blob** —— /uploads 是鉴权目录,
+    // <img src> 不带 Authorization 会 401,预览就是裂图(之前直接用服务端 url)。
+    //
+    // ⚠️ onFinish 不能写成 async:naive-ui 拿它的**返回值**当文件信息,
+    //    返回 Promise 会把文件对象搞坏(报 "File has no corresponding id in current file list")。
+    //    所以这里同步改,blob 取回来再补一刀。
+    fetchAuthedBlobUrl(file.path).then((blobUrl) => {
+      if (!blobUrl) return
+      file.url = blobUrl
+      // naive-ui 把文件对象复制了一份才放进列表 —— 要改列表里那一份,预览才会换过来
+      const target = fileList.value.find((f: any) => f.id === file.id)
+      if (target) target.url = blobUrl
+    })
     message.success(`截图 ${file.name} 上传成功`)
   } else {
     message.error('上传失败：' + resp.message)
@@ -314,6 +328,7 @@ function handleUploadRemove({ file }: any) {
   if (file.path) {
     uploadedPaths.value = uploadedPaths.value.filter(p => p !== file.path)
   }
+  revokeBlobUrl(file.url)
 }
 
 async function handleSubmit() {

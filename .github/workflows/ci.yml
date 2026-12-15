@@ -165,6 +165,8 @@ jobs:
       CRM_PGDATABASE: crm_db
       CRM_REDIS_HOST: localhost
       CRM_REDIS_PORT: 6379
+      # 上传文件返回的地址带域名(验证脚本会断言 url 以它开头)
+      CRM_SERVER_BASE_URL: http://127.0.0.1:8080
     steps:
       - uses: actions/checkout@v4
 
@@ -278,6 +280,8 @@ jobs:
       CRM_PGDATABASE: crm_db
       CRM_REDIS_HOST: localhost
       CRM_REDIS_PORT: 6379
+      # 上传文件返回的地址带域名(浏览器脚本会断言 url 以它开头)
+      CRM_SERVER_BASE_URL: http://127.0.0.1:8080
     steps:
       - uses: actions/checkout@v4
 

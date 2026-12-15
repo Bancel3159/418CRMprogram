@@ -136,6 +136,7 @@ function Assert-Status($Resp, [int]$Expected, [string]$What) {
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
 $limitUser = "SEC-LIMIT-$stamp"
 $uploadedPath = ''
+$uploadedPath2 = ''
 $tmpOrders = @()
 $redisKeys = @(
   "crm:login:fail:user:$limitUser", "crm:login:lock:user:$limitUser",
@@ -180,6 +181,49 @@ try {
   if (-not $upObj -or $upObj.code -ne 0) { throw "上传失败: $up" }
   $uploadedPath = $upObj.data.path
   Write-Host "  临时上传文件: $uploadedPath"
+
+  # ---- 上传地址是**配置驱动**的 ----
+  # 配了 CRM_SERVER_BASE_URL → 返回带域名的完整地址(外部消费方能直接用)
+  # 没配 → 返回 /uploads 相对路径(同源客户端照旧能用,不多一次跨域预检)
+  $expectBase = ''
+  if ($env:CRM_SERVER_BASE_URL) { $expectBase = $env:CRM_SERVER_BASE_URL.TrimEnd('/') }
+  $upUrl = [string]$upObj.data.url
+  Assert-True ([bool]$upUrl) '上传响应里有 url'
+  Assert-True (-not ([string]$upObj.data.path).StartsWith('http')) 'path 是相对路径(存库用)'
+  if ($expectBase) {
+    Assert-True ($upUrl.StartsWith("$expectBase/uploads/")) "url 带域名($upUrl)"
+  } else {
+    Assert-True ($upUrl.StartsWith('/uploads/')) "url 是相对路径($upUrl)"
+  }
+
+  # ---- naive-ui 的 n-upload 默认表单字段名是 "file"(单数),web 端用 "files"(复数) ----
+  # 后端两个都要收,不然桌面端拖拽上传永远「没有文件」
+  $client2 = New-Object System.Net.Http.HttpClient
+  try {
+    $client2.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', $token)
+    $form2 = New-Object System.Net.Http.MultipartFormDataContent
+    $bc2 = New-Object System.Net.Http.ByteArrayContent(, $bytes)
+    $bc2.Headers.ContentType = New-Object System.Net.Http.Headers.MediaTypeHeaderValue('image/png')
+    $form2.Add($bc2, 'file', 'sec-single-field.png')
+    $resp2 = $client2.PostAsync("$BaseUrl/upload", $form2).Result
+    $up2 = ($resp2.Content.ReadAsStringAsync().Result) | ConvertFrom-Json
+  } finally {
+    $client2.Dispose()
+  }
+  Assert-Eq $up2.code 0 '上传接口也收 "file" 字段(naive-ui 默认字段名)'
+  if ($up2 -and $up2.code -eq 0) { $uploadedPath2 = [string]$up2.data.files[0].path }
+
+  # ---- 静态:写盘有重试;URL 前缀由配置拼(不是写死 "/uploads") ----
+  $repoRoot = Split-Path -Parent $PSScriptRoot
+  $uploadGo = Get-Content (Join-Path $repoRoot 'backend/internal/storage/upload.go') -Raw
+  Assert-True ($uploadGo -match 'writeWithRetry') '写盘失败会重试(writeWithRetry)'
+  Assert-True ($uploadGo -match 'saveRetryAttempts\s*=\s*[0-9]') '重试次数是常量(可调)'
+  $mainGo = Get-Content (Join-Path $repoRoot 'backend/cmd/server/main.go') -Raw
+  Assert-True ($mainGo -match 'storage\.URLPrefix\(cfg\.Server\.BaseURL') '上传 URL 前缀由 CRM_SERVER_BASE_URL 拼'
+  Assert-True ($mainGo -notmatch 'NewUploader\("\./uploads",\s*"/uploads"\)') '不再写死 "/uploads" 前缀'
+  $uploadApiGo = Get-Content (Join-Path $repoRoot 'backend/internal/api/upload.go') -Raw
+  Assert-True ($uploadApiGo -match 'form\.File\["files"\]') '多文件上传收 "files" 字段'
+  Assert-True ($uploadApiGo -match 'form\.File\["file"\]') '多文件上传也收 "file" 字段'
 
   # /uploads 不在 /api/v1 下面(与上传器返回的 URL 前缀一致)
   $rootBase = $BaseUrl -replace '/api/v1$', ''
@@ -335,6 +379,11 @@ try {
     $uploadRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'backend/uploads'
     Remove-Item -LiteralPath (Join-Path $uploadRoot $uploadedPath) -ErrorAction SilentlyContinue
     Write-Host "  已删除临时上传文件"
+  }
+  if ($uploadedPath2) {
+    $uploadRoot2 = Join-Path (Split-Path -Parent $PSScriptRoot) 'backend/uploads'
+    Remove-Item -LiteralPath (Join-Path $uploadRoot2 $uploadedPath2) -ErrorAction SilentlyContinue
+    Write-Host "  已删除临时上传文件(单字段名那次)"
   }
   # 登录限流的 Redis 键必须清掉,否则 admin 会被锁 15 分钟
   Remove-RedisKeys $redisKeys

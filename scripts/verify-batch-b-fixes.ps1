@@ -192,6 +192,9 @@ try {
 SELECT u.id::text || '=' || COUNT(DISTINCT l.id)::text
 FROM leads l JOIN users u ON u.id = l.creator_id
 WHERE u.deleted_at IS NULL
+  -- ⚠️ 必须带 l.deleted_at IS NULL —— 接口(scopedLeads)会过滤软删的注册,
+  --    这里不过滤的话,浏览器脚本留下的软删注册会让两边差 1(本地间歇性假红)
+  AND l.deleted_at IS NULL
   AND l.created_at >= '2000-01-01' AND l.created_at < '2100-01-01'
 GROUP BY u.id
 ORDER BY COUNT(DISTINCT l.id) DESC
@@ -222,7 +225,7 @@ LIMIT 100
   $softWithClaims = @(Invoke-PsqlRows @"
 SELECT u.id::text || '|' || COUNT(l.id)::text
 FROM users u JOIN leads l ON l.claimed_by = u.id
-WHERE u.deleted_at IS NOT NULL
+WHERE u.deleted_at IS NOT NULL AND l.deleted_at IS NULL
 GROUP BY u.id
 "@)
   foreach ($row in $softWithClaims) {
@@ -239,6 +242,7 @@ GROUP BY u.id
 SELECT u.id::text || '=' || SUM(CASE WHEN l.status = 'claimed' THEN 1 ELSE 0 END)::text || '|' || COUNT(l.id)::text
 FROM leads l JOIN users u ON u.id = l.claimed_by
 WHERE u.deleted_at IS NULL AND u.role IN ('b_staff','b_lead','b_manager')
+  AND l.deleted_at IS NULL
 GROUP BY u.id
 ORDER BY SUM(CASE WHEN l.status = 'claimed' THEN 1 ELSE 0 END) DESC, COUNT(l.id) DESC
 LIMIT 100

@@ -12,6 +12,9 @@
 //      对得上。2026-10-13 迁端口(5173→5273 等)时 dev-stop 全漏改了,
 //      一直没人发现 —— 这里加断言防回归。
 //
+//   3. 两端 tauri.conf.json 的 Tauri CSP 必须开着、而且关键指令不能被改坏。
+//      桌面端 CSP 是编译期烧进 exe 的,配错了不报错、只会悄悄把界面样式弄没。
+//
 // 用法: node verify-desktop-contracts.js [repoRoot]
 const fs = require('fs');
 const path = require('path');
@@ -154,9 +157,62 @@ console.log('\n=== 3. 桌面端完整端到端验证脚本(本地跑) ===');
 for (const f of [
   'scripts/verify-desktop-auth-redirect.js',
   'scripts/static-server.js',
-  'scripts/verify-window-controls.ps1'
+  'scripts/verify-window-controls.ps1',
+  'scripts/verify-desktop-csp.js'
 ]) {
   check(fs.existsSync(path.join(root, f)), `${f} 还在(本地 Windows 跑完整 Tauri E2E 用)`);
+}
+
+// ---------------------------------------------------------------- 4. Tauri CSP
+// 2026-12-15: 两端 tauri.conf.json 的 csp 都是 null(等于没开 CSP)。
+// 桌面端 CSP 是**编译期烧进 exe**的,配错了不会报错、只会把界面样式/功能悄悄弄坏
+// (见 AGENTS.md 6.28),所以这里做静态断言兜底。
+console.log('\n=== 4. 桌面端 Tauri CSP 已开启且没配坏 ===');
+for (const app of ['desktop-follow', 'desktop-lead']) {
+  const raw = read(`${app}/src-tauri/tauri.conf.json`);
+  check(raw !== null, `${app}: src-tauri/tauri.conf.json 存在`);
+  if (!raw) continue;
+  let conf;
+  try {
+    conf = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch (e) {
+    check(false, `${app}: tauri.conf.json 是合法 JSON`, String(e.message));
+    continue;
+  }
+  const sec = (conf.app && conf.app.security) || {};
+  const csp = sec.csp;
+  const devCsp = sec.devCsp;
+
+  check(typeof csp === 'string' && csp.length > 0, `${app}: app.security.csp 已配置(不是 null)`);
+  check(typeof devCsp === 'string' && devCsp.length > 0, `${app}: app.security.devCsp 已配置(不是 null)`);
+
+  if (typeof csp === 'string' && csp.length > 0) {
+    const directive = (name) => {
+      const m = csp.match(new RegExp(name + '\\s*([^;]*)'));
+      return m ? m[1].trim() : '';
+    };
+    check(/'self'/.test(directive('default-src')), `${app}: csp default-src 含 'self'`);
+    check(/'self'/.test(directive('script-src')), `${app}: csp script-src 含 'self'`);
+    check(!/'unsafe-inline'/.test(directive('script-src')),
+      `${app}: csp script-src 不含 'unsafe-inline'(生产不许跑内联脚本)`);
+    check(!/'unsafe-eval'/.test(directive('script-src')),
+      `${app}: csp script-src 不含 'unsafe-eval'(生产不许 eval)`);
+    check(/'unsafe-inline'/.test(directive('style-src')),
+      `${app}: csp style-src 含 'unsafe-inline'(Naive UI 运行时注入样式依赖)`);
+    check(/blob:/.test(directive('img-src')),
+      `${app}: csp img-src 含 blob:(上传截图预览用 objectURL)`);
+    check(/data:/.test(directive('img-src')), `${app}: csp img-src 含 data:`);
+    check(/ipc:/.test(directive('connect-src')), `${app}: csp connect-src 含 ipc:`);
+    check(/http:\/\/ipc\.localhost/.test(directive('connect-src')),
+      `${app}: csp connect-src 含 http://ipc.localhost(Windows 的 Tauri IPC)`);
+    check(/^'none'$/.test(directive('object-src')), `${app}: csp object-src 是 'none'`);
+    check(/'self'/.test(directive('base-uri')), `${app}: csp base-uri 是 'self'`);
+  }
+
+  // ⚠️ 关键:默认 Tauri 会往 style-src 注入 nonce,一旦有 nonce,'unsafe-inline' 会被忽略
+  //    → Naive UI 的运行时样式全被拦,界面变成没样式的裸 HTML(2026-12-15 实测)
+  check(sec.dangerousDisableAssetCspModification === true,
+    `${app}: dangerousDisableAssetCspModification = true(否则 Tauri 注入 nonce 会把内联样式全拦掉)`);
 }
 
 console.log('\n断言 ' + checks + ' 项,失败 ' + failures + ' 项');

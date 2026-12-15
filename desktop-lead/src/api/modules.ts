@@ -1,5 +1,6 @@
 import axios, { type AxiosInstance } from 'axios'
 import { API_BASE_URL } from '@/config/api'
+import { goLogin } from '@/utils/authRedirect'
 
 const instance: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -29,7 +30,9 @@ instance.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       localStorage.removeItem('access_token')
-      window.location.href = '/login'
+      // ⚠️ 不能用 window.location.href = '/login':打包版(Tauri)会跳到
+      //    tauri.localhost/login → 那个地址不存在 → 白屏。交给 Vue Router 跳。
+      goLogin()
     }
     return Promise.reject(error)
   }

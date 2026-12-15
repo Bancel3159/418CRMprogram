@@ -10,6 +10,13 @@
 //   3. 保存后 DB / 接口里存的是字符串,并且订单列表按这个日期筛出的条数
 //      与列表自带的 start_date / end_date 筛选完全一致
 //   4. 控制台无报错
+//
+// ⚠️ 目标日期是**动态找的**,不写死:
+//   CI 上是空库(migrate + seed + seed_p14),种子数据的日期全是**相对当天**生成的;
+//   本机是历史累积数据。写死某一天必然有一边找不到订单 —— 2026-09-25/26 那两天
+//   的订单是早期手工造的测试数据,CI 上根本不存在。
+//   现在改成:先用 /orders/stats?group_by=day 找出"确实有订单"的一天,再用它做断言;
+//   日历面板如果不在那个月,用 .n-date-panel-month__prev/__next 翻过去。
 const fs = require('fs');
 const path = require('path');
 
@@ -18,10 +25,10 @@ const outDir = process.argv[3] || path.join(__dirname, '.shots');
 const APP = 'http://127.0.0.1:5273';
 const VIEW_NAME = 'ZZ日期验证-' + Date.now().toString().slice(-6);
 
-// 2026-09-25 00:00:00 +08:00 = 2026-09-24 16:00 UTC
-const INIT_DAY = '2026-09-25';
-const INIT_MS = Date.UTC(2026, 8, 24, 16, 0, 0);
-const PICK_DAY = '2026-09-26';
+// 目标日期(PICK_DAY)在登录后动态确定,这里先占位
+let PICK_DAY = '';
+let INIT_DAY = '';
+let INIT_MS = 0;
 
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -133,6 +140,39 @@ function check(cond, what) {
   if (!login || !login.ok) process.exit(3);
   const adminToken = await evalJs(c, `localStorage.getItem('access_token')`);
 
+  // ---------- 0. 找一个确实有订单的日期 ----------
+  const found = await evalJs(c, `(async () => {
+    const token = localStorage.getItem('access_token');
+    const h = { Authorization: 'Bearer ' + token };
+    const end = new Date();
+    const start = new Date(end.getTime() - 180 * 86400000);
+    const fmt = d => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    const r = await fetch('/api/v1/orders/stats?group_by=day&start=' + fmt(start) + '&end=' + fmt(end), { headers: h });
+    const j = await r.json();
+    const trends = (j.data && j.data.trends) || [];
+    const days = trends.filter(t => t.count > 0).map(t => t.date).sort();
+    if (!days.length) return { ok: false, why: '库里没有任何订单(先跑 seed / seed_p14)', code: j.code };
+    // 取最近的有订单的一天
+    const day = days[days.length - 1];
+    const hit = trends.find(t => t.date === day);
+    return { ok: true, day, count: hit && hit.count, days: days.slice(-5) };
+  })()`);
+  console.log('\n[0] 找一个有订单的日期 =', JSON.stringify(found));
+  if (!found || !found.ok) {
+    console.error('找不到有订单的日期,脚本无法继续:', JSON.stringify(found));
+    process.exit(10);
+  }
+  PICK_DAY = found.day;
+  {
+    // 前一天当"毫秒时间戳"的初始值(测 normalizeFilterValue 的回显)
+    const d = new Date(PICK_DAY + 'T00:00:00');
+    d.setDate(d.getDate() - 1);
+    const fmt = (x) => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+    INIT_DAY = fmt(d);
+    INIT_MS = d.getTime();
+  }
+  console.log(`    目标日 = ${PICK_DAY}(该日 ${found.count} 笔)  初始回显日 = ${INIT_DAY}`);
+
   // ---------- 1. 建一个日期条件存的是「毫秒时间戳」的临时视图 ----------
   const created = await evalJs(c, `(async () => {
     const token = localStorage.getItem('access_token');
@@ -200,7 +240,7 @@ function check(cond, what) {
   await scrollToPicker(c);
   await shot(c, 'vd-editor-loaded.png');
 
-  // ---------- 3. 打开日历,点 26 号 → 选择器写回字符串 ----------
+  // ---------- 3. 打开日历,翻到目标月 → 点那一号 → 选择器写回字符串 ----------
   const opened = await evalJs(c, `(async () => {
     const row = [...document.querySelectorAll('.rule-row')].find(r => r.querySelector('.n-date-picker'));
     const input = row && row.querySelector('.n-date-picker input');
@@ -208,16 +248,45 @@ function check(cond, what) {
     input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     input.click();
     await new Promise(r => setTimeout(r, 900));
+
+    const target = ${JSON.stringify(PICK_DAY)};
+    const ty = +target.slice(0, 4), tm = +target.slice(5, 7), td = String(+target.slice(8, 10));
+
+    // 面板默认显示当前月,目标不在本月就翻过去
+    const readMonth = () => {
+      const el = document.querySelector('.n-date-panel-month__text') || document.querySelector('.n-date-panel-month');
+      const txt = (el && el.innerText || '').trim();
+      const m = txt.match(/(\\d{4})年\\s*(\\d{1,2})月/);
+      return m ? { y: +m[1], m: +m[2] } : null;
+    };
+    let flips = 0;
+    for (let i = 0; i < 24; i++) {
+      const cur = readMonth();
+      if (!cur) return { ok: false, why: 'month text not found' };
+      const diff = (ty - cur.y) * 12 + (tm - cur.m);
+      if (diff === 0) break;
+      const btn = diff < 0
+        ? document.querySelector('.n-date-panel-month__prev')
+        : document.querySelector('.n-date-panel-month__next');
+      if (!btn) return { ok: false, why: 'no prev/next button', cur };
+      btn.click();
+      flips++;
+      await new Promise(r => setTimeout(r, 320));
+    }
+
     const cells = [...document.querySelectorAll('.n-date-panel-date')]
       .filter(c => !c.className.includes('--excluded') && !c.className.includes('--disabled'));
-    const hit = cells.find(c => (c.textContent || '').trim() === '26');
+    const hit = cells.find(c => (c.getAttribute('title') || '') === target)
+      || cells.find(c => (c.textContent || '').trim() === td);
     if (!hit) {
-      return { ok: false, why: 'day cell 26 not found', cells: cells.map(c => (c.textContent||'').trim()).slice(0, 40) };
+      return { ok: false, why: 'day cell not found: ' + td, month: readMonth(),
+               cells: cells.map(c => (c.textContent||'').trim()).slice(0, 40) };
     }
     hit.click();
-    return { ok: true, month: (document.querySelector('.n-date-panel-month') || {}).innerText || '' };
+    return { ok: true, flips, month: readMonth() };
   })()`);
-  console.log('\n[3] 日历点 26 号 =', JSON.stringify(opened));
+  console.log('\n[3] 日历点目标日 =', JSON.stringify(opened));
+  check(!!opened.ok, '日历里点到了目标日期', JSON.stringify(opened));
   await sleep(1000);
 
   const afterPick = await evalJs(c, `(() => {

@@ -202,8 +202,13 @@ function num(text) {
     return j.data.overview;
   })()`);
   check(num(pick(card90, '总流水')) === Number(api90.total_revenue.toFixed(2)), `近 90 天总流水 = 接口值(${pick(card90, '总流水')} / ${api90.total_revenue})`);
-  check(api90.total_orders === allStats.total_orders, `近 90 天订单数 = 全量(${api90.total_orders} / ${allStats.total_orders})`);
-  check(Number(api90.total_revenue.toFixed(2)) === Number(allStats.total_revenue.toFixed(2)), `近 90 天流水 = 全量(${api90.total_revenue} / ${allStats.total_revenue})`);
+  // ⚠️ 不能断言「近 90 天 = 全量」:CI 上是空库,种子数据的日期全是**相对当天**生成的;
+  //    本机是历史累积数据 ——「全量订单都落在最近 90 天内」这个前提两边都不成立
+  //    (本机的 2026-09-26 那批订单,过几天就会掉出 90 天窗口)。
+  //    改成:近 90 天是全量的子集(加日期条件只会让结果变少),而且确实筛出了东西。
+  check(api90.total_orders <= allStats.total_orders, `近 90 天订单数 ≤ 全量(${api90.total_orders} / ${allStats.total_orders})`);
+  check(api90.total_orders > 0, `近 90 天有订单(${api90.total_orders})`);
+  check(Number(api90.total_revenue.toFixed(2)) <= Number(allStats.total_revenue.toFixed(2)), '近 90 天流水 ≤ 全量流水');
   await shot(c, 'dash-orders-90d.png');
 
   // ---------- 3. 切「近 7 天」 ----------
@@ -225,7 +230,7 @@ function num(text) {
   })()`);
   check(num(pick(card7, '总流水')) === Number(api7.total_revenue.toFixed(2)), `近 7 天总流水 = 接口值(${pick(card7, '总流水')} / ${api7.total_revenue})`);
   check(num(pick(card7, '订单数')) === api7.total_orders, `近 7 天订单数 = 接口值(${pick(card7, '订单数')} / ${api7.total_orders})`);
-  check(api7.total_orders < api90.total_orders, `近 7 天订单数 < 近 90 天(${api7.total_orders} < ${api90.total_orders})`);
+  check(api7.total_orders <= api90.total_orders, `近 7 天订单数 ≤ 近 90 天(${api7.total_orders} <= ${api90.total_orders})`);
   check(api7.total_orders !== api90.total_orders, '不同周期的数字确实变了(周期选择器生效)');
   await shot(c, 'dash-orders-7d.png');
 

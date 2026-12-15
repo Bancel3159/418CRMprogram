@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   One-click dev starter for web admin (CRM 后台管理 web 端).
 .NOTES
@@ -9,7 +9,7 @@
     1. Kill leftovers on port 5273
     2. Background-start pnpm dev (logs in .dev-logs/vite.log)
     3. Poll localhost:5273 with TCP until answer(超时 30s)
-  Press Ctrl+C in this window to stop the watcher (children stay alive).
+  脚本验证完就 exit 0(Vite 靠 Start-Process 脱离控制台组继续跑,不受本脚本退出影响)。
 #>
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -84,10 +84,11 @@ Write-Host "Default admin account: admin / admin123" -ForegroundColor DarkGray
 Write-Host "Children stay alive even after this script exits." -ForegroundColor DarkGray
 Write-Host "Use scripts\dev-stop.ps1 to stop Vite." -ForegroundColor DarkGray
 
-# Keep this terminal alive until Ctrl+C; do NOT auto-clean children on exit.
-try {
-  while ($true) { Start-Sleep -Seconds 60 }
-}
-finally {
-  Write-Host "`nWatcher ended. Vite still running (use dev-stop.ps1 to kill)." -ForegroundColor Cyan
-}
+# ⚠️ 这里原来有一段 `while ($true) { Start-Sleep 60 }` 长驻循环,与其他三端的 dev-start 风格不一致。
+#    它有三个害处:
+#      1. 脚本永远不退出 → 谁在同一条命令里串着调多个 dev-start,整条命令就挂死,
+#         直到超时被强杀,**连带把后面启动的服务一起带走**(2026-12-15 踩过)
+#      2. 超时机制会把它当"还没干完的活"反复拉起,制造僵尸进程
+#      3. 跟 AGENTS.md 7.1.2 的约定直接冲突
+#    统一成:验证完成就 exit 0,子进程靠 Start-Process 脱离控制台组继续跑。
+exit 0

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Stop the dev processes for desktop-lead (Vite on 5174 + crm-desktop-lead.exe).
+  Stop the dev processes for desktop-lead (Vite on 5274 + crm-desktop-lead.exe).
 #>
 $ErrorActionPreference = 'SilentlyContinue'
 
@@ -12,8 +12,9 @@ Get-Process -Name 'crm-desktop-lead' -ErrorAction SilentlyContinue | ForEach-Obj
   Stop-Process -Id $_.Id -Force
 }
 
-# Kill anything listening on 5174 (Vite)
-$conns = Get-NetTCPConnection -LocalPort 5174 -State Listen -ErrorAction SilentlyContinue
+# Kill anything listening on 5274 (Vite)
+# ⚠️ 端口 2026-10-13 从 5174 迁到 5274,这里当时漏改了 —— dev-stop 杀不掉 Vite
+$conns = Get-NetTCPConnection -LocalPort 5274 -State Listen -ErrorAction SilentlyContinue
 foreach ($c in $conns) {
   $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
   if ($p) {

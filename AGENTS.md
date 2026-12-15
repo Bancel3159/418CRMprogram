@@ -1120,7 +1120,10 @@ deleteView(id)      // DELETE /list-views/:id
   —— ⚠️ **已在 6.22 修掉**
 - ~~上传地址(带域名/重试)~~ → **6.27 已修**(地址由 `CRM_SERVER_BASE_URL` 拼 + 写盘重试;
   顺带修好桌面端拖拽上传与预览裂图)
-- 还剩没动的:无 CSP、文档漂移
+- ~~无 CSP~~ → **6.28 已修**(两端 tauri.conf.json 的 csp / devCsp 都开了,
+  并加了 `dangerousDisableAssetCspModification: true`,否则 Tauri 注入的 nonce 会把
+  Naive UI 的内联样式全拦掉)
+- 还剩没动的:文档漂移
 - ~~验证脚本假绿~~ → **6.24 已修**(`verify-player-import.ps1` 改成断言式)
 - ~~`dev-stop.ps1` 旧端口~~ → **6.24 已修**(三个 dev-stop 的端口都是 2026-10-13 迁端口时漏改的)
 
@@ -1411,6 +1414,60 @@ docker exec crm-postgres psql -U crm -d postgres -c "CREATE DATABASE crm_ci;"
 - `verify-batch-b-fixes.ps1` 的排行对账 SQL 漏了 `l.deleted_at IS NULL` → 浏览器脚本留下的
   **软删注册**会让两边差 1(本地间歇性假红)。接口 `scopedLeads` 是过滤软删的,
   **脚本的期望值才是错的** —— 三条排行对账 SQL 都补上
+
+### 6.28 桌面端 Tauri CSP 开启(2026-12-15)
+
+**改之前的毛病**
+
+两端 `src-tauri/tauri.conf.json` 的 `app.security.csp` 都是 `null` —— 等于**完全没开 CSP**。
+桌面端手里有 Tauri IPC 权限(文件读写、剪贴板、全局快捷键、窗口控制),
+前端一旦被注入脚本,就能直接调 IPC,没有任何第二道防线。
+
+**策略(两端一致,只有 devCsp 的 dev 端口不同)**
+
+生产 `csp`:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: http: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'
+```
+
+| 指令 | 为什么这么写 |
+|------|-------------|
+| `script-src 'self'` | 开 CSP 的核心价值:不许跑任意外部/内联脚本 → 注入的脚本调不到 Tauri IPC。**不能带 unsafe-inline / unsafe-eval** |
+| `style-src 'self' 'unsafe-inline'` | Naive UI 运行时注入 `<style>` + 组件行内 style;不给 unsafe-inline,界面就是没样式的裸 HTML |
+| `img-src ... blob: data: http: https:` | 上传截图预览走 blob objectURL;后端图片域名可能是 http |
+| `connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:` | `ipc:` + `http://ipc.localhost` 是 Tauri IPC 协议(Windows 走 http);后端地址是**构建期**变量 `VITE_API_BASE`,运行时才知道,只能按 scheme 放行 —— 想收紧就换成固定域名,改完**必须重新 cargo build** |
+| `object-src 'none'` / `base-uri 'self'` / `form-action 'self'` | 防插件嵌入 / 基址注入 / 表单外发 |
+
+dev `devCsp`:同一套 + `script-src` 加 `'unsafe-inline' 'unsafe-eval'`(Vite HMR 要)+ `connect-src` 放行本端 dev server 的 ws/http。
+
+**必须的配套开关:`dangerousDisableAssetCspModification: true`**
+
+Tauri 默认会在**编译期**给 HTML 里内联的 `<style>` / `<script>` 塞 nonce,并把 nonce 加进
+`style-src` / `script-src`。但按 CSP 规范 —— **策略里一旦出现 nonce 或 hash,'unsafe-inline' 会被忽略**,
+于是 Naive UI 所有运行时注入的样式全被拦掉,界面直接变成没样式的裸 HTML(本轮实测,见 7.33)。
+所以要关掉 Tauri 这层「自动收紧」,策略原样下发。
+(Tauri 的 nonce/hash 是为了「只允许自己的脚本」,我们用 `script-src 'self'` 已经达到同样目的。)
+
+**Tauri 的 CSP 什么时候才生效 —— 三个坑**
+
+1. **编译期烧进 exe** —— 改完 `tauri.conf.json` 必须 `cargo build`,热更新不管用
+2. **dev 模式下 Windows 桌面端根本不套 CSP** —— dev 时 webview 直接加载 Vite dev server(`devUrl`),
+   不走 `tauri://` 自定义协议(Tauri 的 `PROXY_DEV_SERVER` 只在 mobile 生效)
+   → **dev 里在页面里查不到 CSP 是预期行为,不是没配上**
+3. **要验生产策略,得让应用走 `tauri://` 协议** —— 临时把 `build.devUrl` 去掉,
+   编译期就会把 `frontendDist` 的产物打进 exe,webview 走 `http://tauri.localhost` → CSP 生效
+   (验完把 `devUrl` 加回去重新 build)
+
+**验证**
+
+- 新增 `scripts/verify-desktop-csp.js`(**本机**跑,CDP 驱动 WebView2):
+  读文档响应头里的 CSP(证明是 Tauri 注入的,不是页面自己写的)→ 页面内同源探针
+  (eval / 内联脚本 / 内联样式 / blob 图)→ 页面里 `fetch` 真实登录接口拿 token
+  (证明 connect-src 放行了后端)→ 用登录表单真登录一次 → 渲染 / 控制台断言
+- CI 静态断言:`scripts/verify-desktop-contracts.js` 新增第 4 节(31 项),
+  卡住「两端 csp 非 null + 关键指令齐全 + `dangerousDisableAssetCspModification` 没被改回 false」
+- 本轮实测:两端各 24 项断言全绿(lead + follow),截图见 `scripts/.shots/csp-strict.png`
 
 ---
 
@@ -1918,6 +1975,34 @@ finally { Write-Host "Watcher ended..." }
 
 **顺带**:多个 dev-start 要**分次调用**,别串在同一条命令里 —— 前一个还没确认退出就调下一个,
 出了问题很难定位是哪个。
+
+### 7.33 Tauri CSP:dev 模式测不到,nonce 会把内联样式全拦掉(2026-12-15)
+
+开 CSP(`app.security.csp`)时踩到的三件事,都不是看一眼配置能发现的:
+
+1. **CSP 是编译期烧进 exe 的** —— 和 `devUrl` 一样(7.1),改完 `tauri.conf.json` 不重新
+   `cargo build`,测的还是旧策略
+2. **Windows 桌面端 dev 模式压根不套 CSP** —— dev 时 webview 直接加载 `devUrl`(Vite dev server),
+   不走 `tauri://` 自定义协议,Tauri 的 `PROXY_DEV_SERVER` 只在 mobile 生效。
+   → dev 里查不到 CSP 是**预期行为**;要验生产策略,临时去掉 `build.devUrl` 重新 build,
+   应用就会走 `http://tauri.localhost`,CSP 这才生效(验完记得加回去再 build)
+3. **Tauri 默认会往策略里塞 nonce,把 `'unsafe-inline'` 废掉** ——
+   Tauri 在编译期给 HTML 内联的 `<style>`/`<script>` 塞 nonce 令牌,运行时把 nonce 加进
+   `style-src`/`script-src`。而按 CSP 规范,**策略里出现 nonce 或 hash 时 `'unsafe-inline'` 被忽略** →
+   Naive UI 运行时注入的所有 `<style>` 全被拦 → 界面变成没样式的裸 HTML
+   (实测:表单没有边框、下拉框没样式、卡片没圆角,但**功能居然是好的**,
+   光看「登录成功了」根本发现不了,必须截图看)
+   → 修法:`app.security.dangerousDisableAssetCspModification: true`,策略原样下发
+
+**判定 CSP 有没有真的生效,别用 CDP 的 `Runtime.evaluate` 测 eval** ——
+V8 inspector 放行调试器发起的求值,**页面里 `new Function()` 不会被拦**,
+看起来像「CSP 没生效」。要测就把探针写成**页面自己的同源脚本**
+(本轮:`dist/__csp_probe__.js`,用 `<script src="/__csp_probe__.js">` 加载),
+里面的 eval 才受 CSP 正常约束。
+
+**顺带**:CSP 违规会同时出现在 `Log.entryAdded`(source=security)和 `securitypolicyviolation` 事件里;
+`Log.enable` 会**回放**本次连接之前就缓冲在该页面里的旧条目 → 断言「没有违规」时
+必须把**自己探针故意触发**的那些排除掉,否则永远假红。
 
 ---
 

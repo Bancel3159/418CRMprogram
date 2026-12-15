@@ -1118,7 +1118,9 @@ deleteView(id)      // DELETE /list-views/:id
 - ~~桌面端 401 跳转白屏~~ → **6.23 已修**
 - webhook 负数金额与默认 paid、登录限流、CORS 反射、`/uploads` 无鉴权
   —— ⚠️ **已在 6.22 修掉**
-- 还剩没动的:上传地址(带域名/重试)、无 CSP、文档漂移
+- ~~上传地址(带域名/重试)~~ → **6.27 已修**(地址由 `CRM_SERVER_BASE_URL` 拼 + 写盘重试;
+  顺带修好桌面端拖拽上传与预览裂图)
+- 还剩没动的:无 CSP、文档漂移
 - ~~验证脚本假绿~~ → **6.24 已修**(`verify-player-import.ps1` 改成断言式)
 - ~~`dev-stop.ps1` 旧端口~~ → **6.24 已修**(三个 dev-stop 的端口都是 2026-10-13 迁端口时漏改的)
 
@@ -1164,8 +1166,9 @@ deleteView(id)      // DELETE /list-views/:id
 
 | 脚本 | 覆盖 | 断言数 |
 |------|------|--------|
-| `scripts/verify-security-fixes.ps1` | uploads 鉴权 / CORS 白名单 / 登录限流 / webhook 金额与状态 | 30 |
+| `scripts/verify-security-fixes.ps1` | uploads 鉴权 / CORS 白名单 / 登录限流 / webhook 金额与状态 / 上传地址与写盘重试(6.27 加) | 40 |
 | `scripts/verify-upload-auth-image.js` | 带鉴权的截图在详情页真的渲染出来(headless Chrome) | 6 |
+| `scripts/verify-lead-upload-preview.js` | 桌面端(lead)拖拽上传 + 预览图真的显示出来(本机跑,6.27 加) | 8 |
 
 ### 6.21 /orders/stats 筛选口径(2026-12-14)
 
@@ -1358,6 +1361,56 @@ docker exec crm-postgres psql -U crm -d postgres -c "CREATE DATABASE crm_ci;"
 
 **结果**:commit `2f3fe48` 的 run #8 —— **6 个 job 全绿**(`backend` / `web` / `migrate` /
 `e2e-api` / `e2e-web` / `contracts`),`e2e-web` 在硬门禁下**第一次通过**。
+
+### 6.27 上传地址带域名 + 重试(2026-12-15)
+
+**改之前的毛病**
+
+| 项 | 位置 | 毛病 |
+|----|------|------|
+| 上传地址写死 | `cmd/server/main.go` `storage.NewUploader("./uploads", "/uploads")` | 返回的 `url` 是相对路径 —— 外部消费方(合作方 / 邮件通知 / 别的服务)拿不到能直接用的地址;`CRM_SERVER_BASE_URL` 这个配置只用在 webhook 上 |
+| 写盘不重试 | `internal/storage/upload.go` `Save` | Windows 文件占用 / 杀软实时扫描 / 网络盘抖动 → 一次就报「上传失败」,文件其实一个字节都没传上去 |
+| 多文件上传只收 `files` | `internal/api/upload.go` | naive-ui 的 `n-upload` 默认表单字段名是 **"file"**(单数)→ 桌面端(lead)拖拽上传**永远**「没有文件」。粘贴那条路走的是 axios(字段名 `files`),所以一直能用,把这个坑盖住了 |
+| 桌面端上传预览是裂图 | `desktop-lead/src/views/LeadNew.vue` | 上传成功后 naive-ui 的缩略图取 `file.url`(= 服务端的 `/uploads/...`),而 `/uploads` 挂在 JWT 中间件下 → `<img src>` 不带 Authorization → 401 → 预览裂图 |
+
+**改法**
+
+- `storage.URLPrefix(baseURL, path)`:BaseURL 空 → `/uploads/`(相对,同源客户端照旧能用,
+  不多一次跨域预检);有值 → 带域名的完整地址
+- `CRM_SERVER_BASE_URL` 的**默认值改成空**(没配 = 返回相对路径);`.env.example` 里补上,
+  注释写明生产必填。`baseURLForClient()` 本来就有兜底,webhook 那条不受影响
+- `storage.Save` 写盘加重试(3 次、150ms 退避):每次重试**重新打开源文件**
+  (multipart 的流读过一次就空了,不复开第二次写出来是 0 字节),写了一半的残留删掉
+- `/api/v1/upload` 同时收 `files` 和 `file` 两个字段名
+- 桌面端新增 `src/utils/authedFile.ts`(带 token 取 blob → objectURL,带重试),
+  `LeadNew.vue` 上传成功后把 `file.url` 换成 blob;web 端 `utils/authedFile.ts` 取图也加重试
+  (4xx 不重试 —— 没 token / 文件没了,重试没意义)
+
+**两个坑**
+
+1. **naive-ui 的 `onFinish` 不能写成 async** —— 它拿 onFinish 的**返回值**当文件信息
+   (`createSettledFileInfo(inst.onFinish?.({...}) || fileAfterChange)`),返回 Promise 会把
+   文件对象搞坏 → 报 `File has no corresponding id in current file list`。
+   要同步改,blob 取回来再补一刀 —— 而且要改**列表里那一份**(naive-ui 把文件对象复制了
+   一份才放进列表,改副本不管用)
+2. **naive-ui 缩略图的优先级**:`thumbnailUrlRef.value || file.thumbnailUrl || file.url`
+   —— 上传**完成前**用的是本地文件的 blob(看着正常),完成后才切到 `file.url`。
+   所以「预览裂图」这个 bug 一直被「上传根本失败」盖着,**先修好上传才暴露出来**
+
+**验证**
+
+- `scripts/verify-security-fixes.ps1` 从 30 项加到 **40 项**:url 带域名 / 相对路径两种分支
+  (按 `CRM_SERVER_BASE_URL` 断言)+ 写盘重试的静态断言 + 「file」字段名的接口断言
+- 新增 `scripts/verify-lead-upload-preview.js`(**本机**跑,桌面端 dev server 5274):
+  上传成功 + 预览图不是服务端鉴权地址 + 真的显示出来 + 响应里的 url 形状 + 删掉临时文件
+- CI:`e2e-api` / `e2e-web` 两个 job 设 `CRM_SERVER_BASE_URL=http://127.0.0.1:8080`
+  → 带域名那条分支在 CI 上也被覆盖
+
+**顺带修的验证脚本 bug**
+
+- `verify-batch-b-fixes.ps1` 的排行对账 SQL 漏了 `l.deleted_at IS NULL` → 浏览器脚本留下的
+  **软删注册**会让两边差 1(本地间歇性假红)。接口 `scopedLeads` 是过滤软删的,
+  **脚本的期望值才是错的** —— 三条排行对账 SQL 都补上
 
 ---
 

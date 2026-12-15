@@ -23,7 +23,7 @@ type Config struct {
 
 type ServerConfig struct {
 	Port    string
-	BaseURL string // 外部访问 URL(拼接 webhook URL 用)
+	BaseURL string // 外部访问 URL(上传文件的完整地址 / webhook URL 用);留空 = 没配,上传地址返回相对路径
 	Mode string // debug / release
 }
 
@@ -114,7 +114,7 @@ func Load() (*Config, error) {
 		Server: ServerConfig{
 			Port:    getEnv("CRM_SERVER_PORT", "8080"),
 			Mode:    getEnv("CRM_SERVER_MODE", "debug"),
-			BaseURL: getEnv("CRM_SERVER_BASE_URL", "http://localhost:8080"),
+			BaseURL: getEnv("CRM_SERVER_BASE_URL", ""),
 		},
 		Database: DatabaseConfig{
 			Host:     getEnv("CRM_DATABASE_HOST", "localhost"),

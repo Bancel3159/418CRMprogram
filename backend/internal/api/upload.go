@@ -27,7 +27,15 @@ func (r *Router) uploadFiles(c *gin.Context) {
 		response.FailWithStatus(c, http.StatusBadRequest, 400, "表单解析失败")
 		return
 	}
+	// 表单字段名:web 端用 "files"(多文件),naive-ui 的 n-upload 默认用 "file"(单文件)
+	//
+	// ⚠️ 之前只收 "files" —— 桌面端(lead)的 n-upload 走 :action 直接发 "file",
+	//    结果永远「没有文件」,拖拽上传是坏的。粘贴那条路走的是 axios(字段名 files)
+	//    所以一直能用,把这个坑盖住了。两个都收。
 	files := form.File["files"]
+	if len(files) == 0 {
+		files = form.File["file"]
+	}
 	if len(files) == 0 {
 		response.Fail(c, 1, "没有文件")
 		return

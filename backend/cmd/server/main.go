@@ -53,7 +53,9 @@ func main() {
 	go hub.Run()
 
 	// 5. 初始化文件上传器
-	uploader := storage.NewUploader("./uploads", "/uploads")
+	//    URL 前缀由 CRM_SERVER_BASE_URL 拼(配了域名就是完整地址,
+	//    没配就是 /uploads 相对路径 —— 同源客户端照旧能用)
+	uploader := storage.NewUploader("./uploads", storage.URLPrefix(cfg.Server.BaseURL, "/uploads"))
 
 	// 6. 设置路由
 	router := api.NewRouter(cfg, db, rdb, hub, uploader)

@@ -29,6 +29,33 @@ type UploadResult struct {
 	URL      string `json:"url"`       // 访问 URL
 }
 
+// 写盘重试参数
+//
+// 写文件失败绝大多数是**临时性**的:Windows 上文件被占用 / 杀毒软件实时扫描 /
+// 网络盘抖一下。不重试的话用户看到的就是「上传失败」,文件其实一个字节都没传上去。
+const (
+	saveRetryAttempts = 3
+	saveRetryDelay    = 150 * time.Millisecond
+)
+
+// URLPrefix 拼上传文件的访问前缀
+//
+// baseURL 为空(CRM_SERVER_BASE_URL 没配)→ 返回相对前缀("/uploads/"):
+//
+//	同源客户端(web / 两个桌面端)照旧能用,不会多一次跨域预检。
+//
+// baseURL 有值(如 https://crm.example.com)→ 返回带域名的完整前缀:
+//
+//	外部消费方(合作方 webhook / 邮件通知 / 别的服务)拿到的就是能直接用的地址。
+func URLPrefix(baseURL, path string) string {
+	p := "/" + strings.TrimPrefix(strings.TrimSpace(path), "/")
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return p
+	}
+	return base + p
+}
+
 // Uploader 文件上传器（本地存储实现）
 type Uploader struct {
 	rootDir     string // 项目根目录/uploads
@@ -83,20 +110,8 @@ func (u *Uploader) Save(file *multipart.FileHeader, fileType FileType, subDir st
 	relPath := filepath.Join(relDir, newName)
 	absPath := filepath.Join(u.rootDir, relPath)
 
-	// 打开并保存
-	src, err := file.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer src.Close()
-
-	dst, err := os.Create(absPath)
-	if err != nil {
-		return nil, err
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
+	// 写盘(失败会重试 —— 见 writeWithRetry)
+	if err := writeWithRetry(file, absPath); err != nil {
 		return nil, err
 	}
 
@@ -106,6 +121,48 @@ func (u *Uploader) Save(file *multipart.FileHeader, fileType FileType, subDir st
 		Size:     file.Size,
 		URL:      u.urlPrefix + filepath.ToSlash(relPath),
 	}, nil
+}
+
+// writeWithRetry 把上传的文件写到 absPath,失败重试
+//
+// 每次重试都**重新打开源文件** —— 上一次可能已经把 multipart 的流读空了,
+// 不重开的话第二次写出来的是 0 字节。
+func writeWithRetry(fh *multipart.FileHeader, absPath string) error {
+	var lastErr error
+	for attempt := 1; attempt <= saveRetryAttempts; attempt++ {
+		if attempt > 1 {
+			time.Sleep(saveRetryDelay * time.Duration(attempt-1))
+		}
+		lastErr = copyToFile(fh, absPath)
+		if lastErr == nil {
+			return nil
+		}
+		// 删掉写了一半的残留,免得下次重试撞上「文件已存在」
+		_ = os.Remove(absPath)
+	}
+	return lastErr
+}
+
+// copyToFile 单次写盘:打开源文件 → 建目标文件 → 拷贝 → 关目标文件
+func copyToFile(fh *multipart.FileHeader, absPath string) error {
+	src, err := fh.Open()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	dst, err := os.Create(absPath)
+	if err != nil {
+		return err
+	}
+
+	_, copyErr := io.Copy(dst, src)
+	// 关文件的错误也要看 —— 磁盘满 / IO 错误是在 close 时才报出来的
+	closeErr := dst.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
 }
 
 // Delete 删除文件

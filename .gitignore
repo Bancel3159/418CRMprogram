@@ -46,6 +46,7 @@ players_check.txt
 # Build
 backend/server
 web/dist/
+dist-release/
 
 # 桌面端窗口验证的临时截图
 scripts/.shots/

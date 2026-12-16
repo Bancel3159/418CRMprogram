@@ -80,14 +80,17 @@ E:\MyProject\418CRMprogram\
 │   ├── shot-window.ps1         # 桌面端窗口截图
 │   ├── shot-web-sider.js       # 无头 Chrome 出 web 端侧栏展开/折叠两态截图
 │   ├── verify-field-center.js  # P18 字段中心:web 端 6 个页面列头断言 + 截图
-│   └── verify-desktop-field-center.js # P18 字段中心:follow/lead 端回归
+│   ├── verify-desktop-field-center.js # P18 字段中心:follow/lead 端回归
+│   ├── build-release.ps1       # 桌面端 release 打包(前端 + cargo + 产物校验)
+│   ├── verify-desktop-csp.js   # 桌面端 CSP 端到端(响应头 + 页面内探针 + 真登录)
+│   └── csp-probe.js            # CSP 页面内同源探针(eval / 内联脚本 / 内联样式 / blob 图)
 ├── shared/                    # 三端共享的类型(目前主要是文档/规范,代码复用不多)
 ├── docs/
 │   ├── REQUIREMENTS.md        # 业务需求 + ER 表设计
-│   ├── ARCHITECTURE.md        # 架构图
-│   ├── API.md
-│   ├── DATABASE.md
-│   └── DEPLOY.md
+│   ├── ARCHITECTURE.md        # 整体架构(按真实代码写的,2026-12-16 重写)
+│   ├── API.md                 # 接口清单(按 router.go 整理,2026-12-16)
+│   ├── DATABASE.md            # 表结构(按 model/*.go 整理,2026-12-16)
+│   └── DEPLOY.md              # 部署 + 打包(2026-12-16)
 ├── docker-compose.yml         # PG + Redis(Go 服务不在这里)
 └── .env                       # docker-compose 用的环境变量(端口/密码)
 ```
@@ -1469,6 +1472,66 @@ Tauri 默认会在**编译期**给 HTML 里内联的 `<style>` / `<script>` 塞 
   卡住「两端 csp 非 null + 关键指令齐全 + `dangerousDisableAssetCspModification` 没被改回 false」
 - 本轮实测:两端各 24 项断言全绿(lead + follow),截图见 `scripts/.shots/csp-strict.png`
 
+### 6.29 release 打包链路跑通 + 文档补齐(2026-12-16)
+
+**背景**:项目**从来没做过一次 release 构建**(两端 `target/release` 目录之前都是空的),
+仓库里也没有任何打包脚本,本机还**没装 `cargo-tauri` CLI**。
+审计清单 6.20.8 里最后一项「文档漂移」也还没动(docs/ 里只有两份 2026-11-04 的旧稿)。
+
+**这一轮挖出来的四个真问题**(全都是「编译通过 ≠ 能用」)
+
+| # | 问题 | 后果 | 见 |
+|---|------|------|----|
+| 1 | `cargo build --release` **不带 `custom-protocol` feature** | 出来的不是生产包:窗口连 Vite dev server、前端不嵌进 exe,cargo **一个错都不报** | 7.34 |
+| 2 | 改了前端不重编译,exe 里还是**旧前端** | tauri-build 的 rerun-if-changed 不跟踪 `frontendDist` 目录 | 7.34 |
+| 3 | lead 端拖拽上传写死相对路径 `/api/v1/upload` | 打包版里打到 Tauri 资源协议,拿回 index.html 而不是 JSON → **上传完全不能用** | 7.35 |
+| 4 | lead 端**粘贴**上传的预览图没换 authed blob | 上传成功但预览是裂图(`<img data-error="true">`)—— 拖拽那条路换了 blob,粘贴那条路忘了 | 7.35 |
+
+第 1 条最阴险:它让「release 构建成功」这句话完全没有意义 ——
+本轮第一次 release 构建 4 分半钟全绿,跑起来却是连 `http://localhost:5274` 的 dev 模式包。
+
+**新增 / 改动**
+
+- `scripts/build-release.ps1`:一条命令打包
+  1. 校验并写入 `VITE_API_BASE`(没给就报错 —— 没它出来的包连不上后端)
+  2. 构建前端
+  3. **校验产物里真的带着那个后端地址**(防「忘了设变量」)
+  4. `touch tauri.conf.json` 强制 cargo 重新嵌入前端资源(问题 2)
+  5. `cargo build --release --features custom-protocol`(问题 1)
+  6. **断言这次构建产物里没有 `cfg(dev)`**(只看最新的 build output,旧目录会误报)
+  7. 产物拷到 `dist-release/<app>/`;装了 cargo-tauri CLI 还能加 `-Bundle` 出安装包
+- 两端 `Cargo.toml` 加 `[features] custom-protocol = ["tauri/custom-protocol"]`
+  (不放进 `default` —— 带了 debug 构建也走生产协议,dev 连不上 Vite)
+- `desktop-lead/src/views/LeadNew.vue`:上传地址改用 `API_BASE_URL` 拼(问题 3);
+  粘贴上传成功后也换成 authed blob 预览(问题 4)
+- `scripts/verify-desktop-contracts.js` 加第 5、6 节 → 断言总数 **97**
+  (第 5 节:两端 Cargo.toml 必须声明 custom-protocol;第 6 节:两端前端源码不许有写死的
+  `'/api/v1/...'` 相对路径)
+- `scripts/verify-lead-upload-preview.js` 加 `--app=` / `--api=` 参数(能打 release 包)
+- `scripts/verify-desktop-csp.js`:注入页面内探针前先看 Content-Type ——
+  Tauri 的资源协议找不到文件会回落到 index.html(200 + text/html),
+  直接当脚本加载会多一条 "Unexpected token '<'"(探针自己制造的噪音)
+
+**文档(6.20.8 最后一项「文档漂移」)**
+
+| 文件 | 处理 |
+|------|------|
+| `docs/DEPLOY.md` | **新写**:环境要求 / 端口 / 后端配置 / 打包(含上面三个坑)/ web 部署 / 生产注意事项 / CI / 排查表 |
+| `docs/API.md` | **新写**:按 `router.go` 整理的接口清单 + 统一响应 / 分页 / 角色范围 |
+| `docs/DATABASE.md` | **新写**:按 `model/*.go` 整理的表结构 + 关系图 |
+| `docs/ARCHITECTURE.md` | **重写**:原来是开工前的规划稿(写着 MinIO / Customer / Contract / Payment / Fiber / sqlx / repository 层),实际实现早就不是那样 → 按真实代码重写 |
+| `AGENTS.md` 目录树 | 对齐(`docs/` 那三份之前**根本不存在**,AGENTS.md 里却写着有) |
+
+**验证(都是本机真跑)**
+
+- release 包(带 feature)的 webview 停在 `http://tauri.localhost` ✓(不带 feature 时停在 `http://localhost:5274`)
+- 两端 release 包各跑一遍 `scripts\verify-desktop-csp.js --strict`:**24 项断言全绿**
+  (响应头里的生产策略 / eval 被拦 / 内联脚本被拦 / 跨源脚本被拦 / 内联样式可用 /
+  blob: 图可用 / 页面里 fetch 登录拿 token / 登录表单真登录 / 渲染正常 / 无非预期违规)
+- lead 端 release 包里走**粘贴上传**:上传成功(`success-status`)+ 预览是带 token 的 blob
+  (`<img>` 的 `data-error="false"`、naturalWidth > 0)—— 修之前是 `data-error="true"`
+- `scripts\build-release.ps1` 本身跑通:产物校验 + 「构建产物里没有 `cfg(dev)`」断言 + exe 落到 `dist-release\`
+
 ---
 
 ## 7. 踩过的坑(下次别再栽)
@@ -2003,6 +2066,84 @@ V8 inspector 放行调试器发起的求值,**页面里 `new Function()` 不会�
 **顺带**:CSP 违规会同时出现在 `Log.entryAdded`(source=security)和 `securitypolicyviolation` 事件里;
 `Log.enable` 会**回放**本次连接之前就缓冲在该页面里的旧条目 → 断言「没有违规」时
 必须把**自己探针故意触发**的那些排除掉,否则永远假红。
+
+### 7.34 `cargo build --release` 出来的不是生产包(2026-12-16)
+
+Tauri 判断「dev 还是生产」**不是看编译 profile**,而是看 **tauri 这个 feature**:
+
+```rust
+// tauri/build.rs
+let custom_protocol = has_feature("custom-protocol");
+let dev = !custom_protocol;
+```
+
+不带这个 feature → `cfg(dev)` 成立 →
+- 窗口照样去连 `tauri.conf.json` 的 `devUrl`(Vite dev server)
+- 前端产物**根本不会被打进 exe**(`tauri-codegen` 的 `dev && dev_url.is_some()` 分支)
+
+于是 `cargo build --release` 出来的「release 包」在没起 dev server 的机器上就是白屏,
+**而且 cargo 一个错都不报**。本机实测:release exe 的 webview 停在
+`http://localhost:5274/`,把 exe 里的字节读出来能看到 `localhost:5274`。
+
+`cargo tauri build` 会自动带上这个 feature —— 但本机**没装 cargo-tauri CLI**,
+所以必须手动带:
+
+```powershell
+cargo build --release --features custom-protocol
+```
+
+两个桌面的 `Cargo.toml` 里已经加了:
+
+```toml
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+```
+
+- **不能**把它放进 `default` —— 带了 debug 构建也走生产协议,dev 模式连不上 Vite
+- 判断一次构建到底是不是生产包:看 `target/release/build/crm-desktop-*/output` 里
+  有没有 `rustc-cfg=dev`(有就不是生产包)
+- 打包脚本 `scripts\build-release.ps1` 里已经有这条断言
+
+**顺带**:选哪条 CSP 也由 `cfg(dev)` 决定(`manager/mod.rs` 的 `csp()`):
+- `cfg(dev)` 为真(没带 feature)→ 用 `dev_csp`,没配 `dev_csp` 才回落到 `csp`
+- `cfg(dev)` 为假(带了 feature)→ **永远用 `csp`**(生产策略)
+
+所以想验生产策略,有两条路:带 `--features custom-protocol` 构建(任何 profile),
+或者 debug 构建但**临时去掉 `devCsp`**(AGENTS.md 6.28 用的就是后者)。
+本轮最后还是用带 feature 的 release 包验的 —— 顺带证明这条链路真的通。
+
+### 7.35 打包版里写死的相对路径会打到 Tauri 资源协议上(2026-12-16)
+
+`desktop-lead/src/views/LeadNew.vue` 里原来写着:
+
+```js
+const uploadUrl = '/api/v1/upload'      // naive-ui n-upload 的 action
+```
+
+dev 下没问题(Vite 代理转发),但**打包版的前端是本地文件**(`http://tauri.localhost`),
+相对路径会打到 Tauri 的自定义资源协议上 —— 那边的未知路径会**回落到 index.html**,
+于是 naive-ui 的 `onFinish` 里 `JSON.parse('<!DOCTYPE html>...')` 直接炸,
+**拖拽上传在打包版里完全不能用**(粘贴那条路走 axios,所以一直是好的,把这个坑盖住了)。
+
+修法:用 `API_BASE_URL` 拼(`${API_BASE_URL}/upload`),dev 下还是相对路径、prod 下是绝对地址。
+
+**为什么资源协议会返回 index.html**:Tauri 的 asset 协议找不到资源时会回落到 `index.html`
+(为了支持 history 路由的 SPA)。所以**任何**打到 app origin 的相对路径都不会 404,
+而是返回一段 HTML —— 表现为「接口返回了奇怪的东西」而不是「404」,排查时容易懵。
+
+**顺带**:CI 的 `contracts` job 现在会扫两端前端源码,发现写死的 `'/api/v1/...'` 就红。
+
+**同一处还挖出第二个 bug(粘贴上传)**:拖拽上传走 `handleUploadFinish`,
+上传完会用 `fetchAuthedBlobUrl` 把预览换成**带 token 的 blob** ✓;
+但**粘贴上传**(窗口 paste 事件)那条路直接把服务端的 `url` 塞进去,
+从来没换过 blob → `/uploads` 是鉴权目录,`<img src>` 不带 Authorization → **预览是裂图**
+(打包版里更直接:相对路径打到 tauri.localhost,`<img>` 是 `data-error="true"`)。
+已改成两条路都换 blob。
+
+**顺带**:自动化测试里用 CDP 的 `DOM.setFileInputFiles` 往**桌面端**塞文件时,
+WebView2 会以「读不到文件」为由拒绝(`net::ERR_ACCESS_DENIED`)——
+那是 WebView2 沙箱不给这个路径授权,不是应用的锅(真实用户从系统文件选择器选文件是有权限的)。
+自动化里要验上传,用**内存里的 File**(走粘贴事件)而不是磁盘路径。
 
 ---
 

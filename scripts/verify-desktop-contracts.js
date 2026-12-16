@@ -216,5 +216,56 @@ for (const app of ['desktop-follow', 'desktop-lead']) {
     `${app}: dangerousDisableAssetCspModification = true(否则 Tauri 注入 nonce 会把内联样式全拦掉)`);
 }
 
+// ---------------------------------------------------------------- 5. release 打包契约
+// ⚠️ Tauri 判断 dev / 生产不是看编译 profile,而是看 **tauri 的 custom-protocol feature**
+//    (tauri/build.rs: let dev = !has_feature("custom-protocol"))。
+//    少了它 → cfg(dev) 成立 → 窗口去连 Vite dev server、前端产物也不打进 exe,
+//    出来的「release 包」在客户机器上白屏,而 cargo build --release **不报任何错**。
+//    (2026-12-16 实测:不加这个 feature 的 release 包就是连 5274 的 dev 模式包)
+console.log('\n=== 5. release 打包必须带 custom-protocol feature ===');
+for (const app of ['desktop-follow', 'desktop-lead']) {
+  const cargoToml = read(`${app}/src-tauri/Cargo.toml`);
+  check(cargoToml !== null, `${app}: src-tauri/Cargo.toml 存在`);
+  if (cargoToml) {
+    check(/custom-protocol\s*=\s*\[\s*"tauri\/custom-protocol"\s*\]/.test(cargoToml),
+      `${app}: Cargo.toml 声明了 custom-protocol = ["tauri/custom-protocol"]`);
+    // 不能出现在 default feature 里 —— 带了会让 debug 构建也走生产协议,dev 连不上 Vite
+    const defaultBlock = cargoToml.match(/default\s*=\s*\[([^\]]*)\]/);
+    check(!defaultBlock || !/custom-protocol/.test(defaultBlock[1]),
+      `${app}: custom-protocol 没有被放进 default features`);
+  }
+  check(fs.existsSync(path.join(root, 'scripts', 'build-release.ps1')),
+    'scripts/build-release.ps1 存在(打包入口)');
+}
+
+// ---------------------------------------------------------------- 6. 打包版不能有写死的相对接口路径
+// 打包后的前端是本地文件(tauri://localhost),相对路径 '/api/v1/xxx' 会打到
+// Tauri 的资源协议上 —— 后端返回 index.html 而不是 JSON,功能直接不能用。
+// (2026-12-16 在 release 包上实测:lead 端拖拽上传就是这么坏的)
+console.log('\n=== 6. 桌面端没有写死的相对 API 路径 ===');
+for (const app of ['desktop-follow', 'desktop-lead']) {
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(ts|vue)$/.test(e.name)) files.push(p);
+    }
+  };
+  const srcDir = path.join(root, app, 'src');
+  if (fs.existsSync(srcDir)) walk(srcDir);
+  check(files.length > 0, `${app}: 扫到了 ${files.length} 个前端源文件`);
+  const hardCoded = [];
+  for (const f of files) {
+    const txt = fs.readFileSync(f, 'utf8');
+    const rel = path.relative(root, f).replace(/\\/g, '/');
+    // 注释里的说明不算
+    const code = txt.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+    if (/['"`]\/api\/v1\//.test(code)) hardCoded.push(rel);
+  }
+  check(hardCoded.length === 0,
+    `${app}: 没有写死的 '/api/v1/...' 相对路径${hardCoded.length ? '(发现于 ' + hardCoded.join(', ') + ')' : ''}`);
+}
+
 console.log('\n断言 ' + checks + ' 项,失败 ' + failures + ' 项');
 process.exit(failures > 0 ? 1 : 0);

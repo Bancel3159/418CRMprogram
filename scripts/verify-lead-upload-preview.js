@@ -1,9 +1,13 @@
 // desktop-lead 端「上传截图预览」端到端验证
 //
-// 用法: node verify-lead-upload-preview.js <cdpBase> <outDir> <pngPath>
+// 用法: node verify-lead-upload-preview.js <cdpBase> <outDir> <pngPath> [--app=URL] [--api=BASE]
 //   cdpBase  Chrome --remote-debugging-port 起的地址,如 http://127.0.0.1:9333
 //   outDir   截图输出目录
 //   pngPath  用来上传的本地 PNG(一般是脚本自己造的临时文件)
+//   --app    应用地址,默认 http://127.0.0.1:5274(桌面端 dev server)
+//            —— 验 release 包时传 http://tauri.localhost
+//   --api    后端 API 前缀,默认空 = 相对路径(走 dev server 的 Vite 代理)
+//            —— 验 release 包时传 http://127.0.0.1:8080/api/v1(包内前端是绝对地址)
 //
 // 验证内容:
 //   1. 上传成功后,卡片里那张预览图**真的显示出来了**(naturalWidth > 0)
@@ -22,7 +26,12 @@ const os = require('os');
 const base = process.argv[2] || 'http://127.0.0.1:9333';
 const outDir = process.argv[3] || path.join(__dirname, '.shots');
 const pngPath = process.argv[4];
-const APP = 'http://127.0.0.1:5274';
+const flag = (name, dflt) => {
+  const hit = process.argv.find((a) => a.startsWith('--' + name + '='));
+  return hit ? hit.slice(name.length + 3) : dflt;
+};
+const APP = flag('app', 'http://127.0.0.1:5274');
+const API = flag('api', '').replace(/\/+$/, '');
 const UPLOAD_ROOT = path.join(__dirname, '..', 'backend', 'uploads');
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -112,10 +121,11 @@ function check(cond, what) {
   await c.send('DOM.enable');
 
   // ---------- 登录(a_lead:p14_qingtian) ----------
+  // ⚠️ release 包里前端是绝对地址(tauri://localhost),相对路径打不到后端 → 用 --api
   await c.send('Page.navigate', { url: APP + '/login' });
   await sleep(1500);
   const login = await evalJs(c, `(async () => {
-    const r = await fetch('/api/v1/auth/login', {
+    const r = await fetch(${JSON.stringify((API ? API : '') + '/auth/login')}, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'p14_qingtian', password: 'test123', client: 'lead' })

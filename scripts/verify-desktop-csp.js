@@ -350,6 +350,19 @@ const domLoginProbe = `(async () => {
   await evalJs(c, installListener);
   const probe = (await evalJs(c, `(async () => {
     await new Promise(function (r) { setTimeout(r, 300); });
+    // ⚠️ Tauri 的资源协议找不到文件时会回落到 index.html(200 + text/html)——
+    //    直接 <script src> 加载它,浏览器会把 HTML 当 JS 解析 → 控制台多一条
+    //    "Unexpected token '<'",那是**探针自己制造的**噪音,不是应用的错。
+    //    所以先看内容类型,不是 JS 就不注入。
+    try {
+      const head = await fetch('/__csp_probe__.js', { cache: 'no-store' });
+      const ct = head.headers.get('content-type') || '';
+      if (!/javascript|ecmascript/i.test(ct)) {
+        return { skipped: true, reason: '包里没有探针文件(它返回了 ' + ct + ')' };
+      }
+    } catch (e) {
+      return { skipped: true, reason: '探测探针文件失败:' + ((e && e.message) || e) };
+    }
     return await new Promise(function (resolve) {
       const s = document.createElement('script');
       s.src = '/__csp_probe__.js';
@@ -362,7 +375,7 @@ const domLoginProbe = `(async () => {
   console.log('  探针结果:', JSON.stringify(probe));
   const hasProbe = !!probe.loaded;
   if (!hasProbe) {
-    note('页面内探针没加载上(dist/__csp_probe__.js 不在包里)—— eval / 内联脚本判定不可靠');
+    note('页面内探针没加载上(' + (probe.reason || 'dist/__csp_probe__.js 不在包里') + ')—— eval / 内联脚本判定不可靠');
   }
 
   if (hasProbe) {

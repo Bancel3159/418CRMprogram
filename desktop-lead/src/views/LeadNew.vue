@@ -227,6 +227,7 @@ import {
 } from 'naive-ui'
 import { gameApi, dictApi, leadApi, uploadApi, extensionFieldApi } from '@/api/modules'
 import { fetchAuthedBlobUrl, revokeBlobUrl } from '@/utils/authedFile'
+import { API_BASE_URL } from '@/config/api'
 
 const message = useMessage()
 
@@ -264,7 +265,12 @@ const rules: FormRules = {
   // token_code 不再必填(选填,前端提示"非 discord 渠道可不填")
 }
 
-const uploadUrl = '/api/v1/upload'
+// ⚠️ 必须走 API_BASE_URL,不能写死相对路径 '/api/v1/upload':
+//    dev 下相对路径走 Vite 代理没问题,但**打包版的前端是本地文件**(tauri://localhost),
+//    相对路径会打到 Tauri 的资源协议上,后端返回的是 index.html 而不是 JSON
+//    → naive-ui 的 onFinish 里 JSON.parse 直接炸,拖拽上传在打包版里完全不能用
+//    (2026-12-16 在 release 包上实测复现)
+const uploadUrl = `${API_BASE_URL}/upload`
 const uploadHeaders = () => ({
   Authorization: `Bearer ${localStorage.getItem('access_token') || ''}`
 })
@@ -424,8 +430,9 @@ function handlePaste(ev: ClipboardEvent) {
     if (!blob) continue
     const fileName = (blob as any).name || `pasted-${Date.now()}.png`
     const file = new File([blob], fileName, { type: blob.type })
+    const itemId = `paste-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     fileList.value.push({
-      id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: itemId,
       name: fileName,
       status: 'pending',
       file: file as any,
@@ -440,6 +447,16 @@ function handlePaste(ev: ClipboardEvent) {
         last.status = 'finished'
       }
       uploadedPaths.value.push(path)
+      // 预览图也要换成**带 token 的 blob**(同 handleUploadFinish):
+      // 服务端返回的 url 是 /uploads/... 相对路径,那是鉴权目录,
+      // <img src> 不带 Authorization → 401 → 裂图;
+      // 打包版里相对路径还会直接打到 tauri.localhost 上,一样是裂图。
+      // (2026-12-16 在 release 包上实测:粘贴上传成功后 <img> 是 data-error="true")
+      fetchAuthedBlobUrl(path).then((blobUrl) => {
+        if (!blobUrl) return
+        const target = fileList.value.find((f: any) => f.id === itemId)
+        if (target) target.url = blobUrl
+      })
       message.success(`粘贴图片 ${fileName} 上传成功`)
     }).catch((err: any) => {
       message.error('粘贴上传失败:' + (err?.message || ''))
